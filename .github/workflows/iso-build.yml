@@ -151,7 +151,6 @@ jobs:
           set +e
           set +o pipefail
           export BRIGHT_EDITION BRIGHT_VERSION BRIGHT_DEBIAN_CODENAME
-          export BRIGHT_ENSURE_VALIDATION=0  # let build.sh exit 0 so artifacts get saved
           OUTPUT_ROOT="${GITHUB_WORKSPACE}/build/output/${BRIGHT_EDITION}"
           BUILD_ROOT=/bright-build
           mkdir -p "$BUILD_ROOT" "$OUTPUT_ROOT"
@@ -171,12 +170,15 @@ jobs:
           # Ensure build scripts are executable (rsync may not preserve perms)
           chmod +x build/scripts/*.sh build/live-build/auto/* config/hooks/live/*.chroot editions/*/hooks/*.chroot 2>/dev/null || true
           # Redirect build to log file directly (no tee/grep to avoid SIGPIPE)
+          # The boot test needs kernel output on the serial port (see build.sh)
+          if [ "${BRIGHT_QEMU_SMOKE:-0}" = "1" ]; then export BRIGHT_SERIAL_CONSOLE=1; fi
           bash -x build/scripts/build.sh \
             --version "$BRIGHT_VERSION" \
             --distro "$BRIGHT_DEBIAN_CODENAME" \
             "$BRIGHT_EDITION" > "$LOG" 2>&1
           BUILD_EXIT=$?
           echo "Build script exited with code: $BUILD_EXIT"
+          echo "build_exit=$BUILD_EXIT" >> "$GITHUB_OUTPUT"
 
           # Post-build inspection
           echo ""
@@ -362,15 +364,18 @@ jobs:
           fi
 
       - name: Run extended ISO validation
+        id: validate
         if: steps.build.outputs.iso_path
+        shell: bash  # PIPESTATUS below is bash-only; the default shell here is sh
         run: |
           set +e
           cd "${{ steps.build.outputs.iso_dir }}"
           echo "=== validate-iso.sh output ==="
           bash "${GITHUB_WORKSPACE}/build/scripts/validate-iso.sh" \
             "${{ steps.build.outputs.iso_name }}" 2>&1 | tee validation.log
-          VAL_EXIT=$?
+          VAL_EXIT=${PIPESTATUS[0]}  # validate-iso.sh's status, not tee's
           echo "validate-iso.sh exit: $VAL_EXIT"
+          echo "validation_exit=$VAL_EXIT" >> "$GITHUB_OUTPUT"
           echo ""
           echo "=== Content checks (extended) ==="
           LISTING=$(mktemp)
@@ -381,7 +386,7 @@ jobs:
           failures=0
           check() {
             local pat="$1" desc="$2" req="${3:-1}"
-            if grep -qiE "$pat" "$LISTING"; then
+            if grep -qiE "$pat" "$LISTING"; then  # ISO 9660 names are upper case
               echo "  [PASS] $desc"
             else
               if [ "$req" = "1" ]; then
@@ -391,58 +396,14 @@ jobs:
               fi
             fi
           }
-          check '^/live/vmlinuz'              'Linux kernel'
-          check '^/live/initrd'               'initrd'
-          check '^/live/.*\.squashfs'         'Root filesystem (squashfs)'
-          check '/boot/grub/'                  'GRUB bootloader'
-          check 'efi\.img$|efi/boot/bootx64\.efi' 'UEFI boot binary'
-          check '/isolinux/'                  'ISOLINUX (BIOS)' 0
-          # Now do in-squashfs content checks (packages inside the live system)
-          echo ""
-          echo "=== In-squashfs content checks ==="
-          # Use the squashfs copied from the build tree (OUTPUT_ROOT), not extracted from ISO
-          SQ_FILE="${{ steps.build.outputs.iso_dir }}/filesystem.squashfs"
-          if [ -s "$SQ_FILE" ]; then
-            echo "Using build-tree squashfs: $SQ_FILE ($(stat -c%s "$SQ_FILE") bytes)"
-            mkdir -p /tmp/sq-inspect
-            cp "$SQ_FILE" /tmp/sq-inspect/filesystem.squashfs
-            if [ -s /tmp/sq-inspect/filesystem.squashfs ]; then
-              # Use unsquashfs -ll to list files without extracting
-              unsquashfs -ll /tmp/sq-inspect/filesystem.squashfs 2>/dev/null > /tmp/sq-inspect/filelist.txt || true
-              SLINES=$(wc -l < /tmp/sq-inspect/filelist.txt)
-              echo "Squashfs file list: $SLINES entries"
-              check_sq() {
-                local pat="$1" desc="$2" req="${3:-1}"
-                if grep -qiE "$pat" /tmp/sq-inspect/filelist.txt; then
-                  echo "  [PASS] $desc (in squashfs)"
-                else
-                  if [ "$req" = "1" ]; then
-                    echo "  [FAIL] $desc"; failures=$((failures+1))
-                  else
-                    echo "  [WARN] $desc (optional, not found)"
-                  fi
-                fi
-              }
-              check_sq 'bin/labwc'                   'labwc compositor (Phase 6.3 default)'
-              check_sq 'bin/greetd'                  'greetd display manager'
-              check_sq 'bin/cage'                    'cage (kiosk compositor for greeter)'
-              check_sq 'bright-desktop-shell'        'Bright shell launcher'
-              check_sq 'wayland-sessions/bright\.desktop' 'Bright wayland-session'
-              check_sq 'lib/aura'                    'AURA service'
-              check_sq 'lib/bright-android'          'Bright Android' 0
-              check_sq 'polkit-1/actions/org\.bright_os' 'Bright OS Polkit policy'
-              check_sq 'dbus-1/system\.d/org\.bright_os' 'Bright OS D-Bus policy'
-              check_sq 'bin/calamares'               'Calamares installer'
-              check_sq 'branding/bright-os'          'Bright OS installer branding'
-              check_sq 'share/grub|lib/grub'         'GRUB inside squashfs' 0
-              rm -rf /tmp/sq-inspect
-            else
-              echo "::warning::squashfs extracted empty; skipping in-squashfs checks"
-            fi
-          else
-            echo "::warning::no squashfs found; skipping in-squashfs checks"
-          fi
-
+          # ISO-level files only. Package contents inside filesystem.squashfs are
+          # checked by build.sh against the unpacked tree.
+          check '/live/vmlinuz'                 'Linux kernel'
+          check '/live/initrd'                  'initrd'
+          check '/live/filesystem\.squashfs'    'Root filesystem (squashfs)'
+          check 'boot/grub/'                    'GRUB bootloader'
+          check 'EFI/boot/bootx64\.efi|efi\.img' 'UEFI boot binary'
+          check 'isolinux/'                     'ISOLINUX (BIOS)' 0
           if [ "$failures" -gt 0 ]; then
             echo ""
             echo "::warning::$failures extended content check(s) failed; see above."
@@ -451,13 +412,73 @@ jobs:
           fi
           rm -f "$LISTING"
 
+      - name: Boot smoke test (QEMU, serial console)
+        id: boot
+        if: always() && steps.build.outputs.iso_path && env.BRIGHT_QEMU_SMOKE == '1'
+        shell: bash
+        run: |
+          set +e
+          SUDO=""; [ "$(id -u)" -ne 0 ] && SUDO="sudo"
+          $SUDO apt-get update -qq >/dev/null 2>&1
+          if ! $SUDO apt-get install -y -qq qemu-system-x86 >/dev/null 2>&1; then
+            echo "::error::qemu-system-x86 could not be installed"
+            echo "boot_exit=2" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          ISO="${{ steps.build.outputs.iso_path }}"
+          SERIAL="${RUNNER_TEMP:-/tmp}/boot-serial.log"
+          rm -f "$SERIAL"
+          ACCEL=tcg
+          [ -w /dev/kvm ] && ACCEL=kvm
+          echo "Booting $ISO with accelerator: $ACCEL"
+          MON="${RUNNER_TEMP:-/tmp}/qemu-mon.sock"
+          rm -f "$MON"
+          qemu-system-x86_64 -machine "q35,accel=$ACCEL" -m 2048 -smp 2 \
+            -cdrom "$ISO" -boot d -display none -serial "file:$SERIAL" \
+            -monitor "unix:$MON,server,nowait" \
+            -no-reboot -netdev user,id=n0 -device e1000,netdev=n0 &
+          QPID=$!
+          RESULT="timeout"
+          # Up to 20 minutes. "login:" appears only once getty or greetd is
+          # reachable on the serial console; GRUB menu text does not match it.
+          for i in $(seq 1 120); do
+            sleep 10
+            if grep -q "login:" "$SERIAL" 2>/dev/null; then RESULT="login-prompt"; break; fi
+            if grep -q "Kernel panic" "$SERIAL" 2>/dev/null; then RESULT="kernel-panic"; break; fi
+            kill -0 "$QPID" 2>/dev/null || { RESULT="qemu-exited"; break; }
+          done
+          # Diagnostic only: on failure, capture the screen via the QEMU monitor.
+          if [ "$RESULT" != "login-prompt" ] && [ -S "$MON" ]; then
+            python3 tools/ci/qemu_screendump.py "$MON" "${RUNNER_TEMP:-/tmp}/screen.ppm" \
+              "build/output/${{ env.BRIGHT_EDITION }}/boot-screen.png" \
+              || echo "::warning::screendump failed"
+          fi
+          kill "$QPID" 2>/dev/null; wait "$QPID" 2>/dev/null
+          cp "$SERIAL" "build/output/${{ env.BRIGHT_EDITION }}/boot-serial.log" 2>/dev/null
+          echo "Boot result: $RESULT (serial log: $(wc -l < "$SERIAL" 2>/dev/null || echo 0) lines)"
+          tail -40 "$SERIAL" 2>/dev/null
+          if [ "$RESULT" = "login-prompt" ]; then
+            echo "boot_exit=0" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Boot smoke test failed: $RESULT"
+            echo "boot_exit=1" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Extract package manifest from squashfs
         if: steps.build.outputs.iso_path
         run: |
           set +e
           cd "${{ steps.build.outputs.iso_dir }}"
           mkdir -p manifest
-          # Use the squashfs copied from the build tree (already in OUTPUT_ROOT)
+          # Find the actual squashfs path in the ISO (it might have a numbered prefix)
+          SQUASHFS_PATH=$(isoinfo -R -i "${{ steps.build.outputs.iso_name }}" -f 2>/dev/null | grep -iE '\.squashfs(;1)?$' | head -1)
+          if [ -z "$SQUASHFS_PATH" ]; then
+            echo "::warning::No .squashfs found in ISO; skipping manifest."
+            exit 0
+          fi
+          echo "Extracting $SQUASHFS_PATH from ISO..."
+          xorriso -osirrox on -indev "${{ steps.build.outputs.iso_name }}" \
+            -extract "$SQUASHFS_PATH" ./filesystem.squashfs 2>&1 | tail -5
           if [ ! -s ./filesystem.squashfs ]; then
             echo "::warning::filesystem.squashfs not available from build tree; skipping manifest."
             ls -la
@@ -500,7 +521,28 @@ jobs:
             build/output/${{ env.BRIGHT_EDITION }}/lb-build.log
             build/output/${{ env.BRIGHT_EDITION }}/iso-paths.txt
             build/output/${{ env.BRIGHT_EDITION }}/validation.log
+            build/output/${{ env.BRIGHT_EDITION }}/boot-serial.log
+            build/output/${{ env.BRIGHT_EDITION }}/boot-screen.png
             build/output/${{ env.BRIGHT_EDITION }}/build-measurement.json
             build/output/${{ env.BRIGHT_EDITION }}/manifest/packages.txt
           if-no-files-found: warn
           retention-days: 30
+
+      - name: Fail job if the build, validation or boot test failed
+        if: always()
+        shell: bash
+        env:
+          BUILD_EXIT: ${{ steps.build.outputs.build_exit }}
+          ISO_PATH: ${{ steps.build.outputs.iso_path }}
+          VAL_EXIT: ${{ steps.validate.outputs.validation_exit }}
+          BOOT_EXIT: ${{ steps.boot.outputs.boot_exit }}
+          BOOT_REQUESTED: ${{ env.BRIGHT_QEMU_SMOKE }}
+        run: |
+          fail=0
+          if [ -z "$BUILD_EXIT" ]; then echo "::error::build step did not report an exit code"; fail=1
+          elif [ "$BUILD_EXIT" -ne 0 ]; then echo "::error::build.sh exited with $BUILD_EXIT"; fail=1; fi
+          if [ -z "$ISO_PATH" ]; then echo "::error::no ISO was produced"; fail=1; fi
+          if [ -n "$ISO_PATH" ] && [ "${VAL_EXIT:-1}" -ne 0 ]; then echo "::error::ISO validation failed (exit ${VAL_EXIT:-missing})"; fail=1; fi
+          if [ "$BOOT_REQUESTED" = "1" ] && [ "${BOOT_EXIT:-1}" -ne 0 ]; then echo "::error::boot smoke test failed (exit ${BOOT_EXIT:-missing})"; fail=1; fi
+          if [ "$fail" -eq 0 ]; then echo "All requested checks passed."; fi
+          exit "$fail"

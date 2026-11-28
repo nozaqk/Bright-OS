@@ -173,10 +173,10 @@ if $HAVE_ISOINFO; then
 
         # Get full listing
         ISO_LISTING=$(mktemp /tmp/bright-iso-list-XXXXXX.txt)
-        # Use isoinfo -f (full-path listing) and strip ISO9660 version suffixes
-        # (e.g. ;1) before grepping. ISO9660 paths are UPPERCASE by default so
-        # use case-insensitive matching.
-        if isoinfo -i "$ISO_PATH" -f 2>/dev/null | sed 's/;[0-9]*$//' > "$ISO_LISTING"; then
+        # Use isoinfo -f (full-path listing, one per line) rather than -lR
+        # (human-readable directory format) for reliable grep matching.
+        if isoinfo -i "$ISO_PATH" -f 2>/dev/null > "$ISO_LISTING"; then
+            # ISO 9660 names are upper case (/LIVE/VMLINUZ_...), so match case-insensitively.
             # Check for kernel (vmlinuz or vmlinuz-* in /live/)
             if grep -qiE '^/live/vmlinuz' "$ISO_LISTING"; then
                 pass "Kernel (live/vmlinuz) found"
@@ -199,7 +199,7 @@ if $HAVE_ISOINFO; then
             fi
 
             # Check for EFI boot (efi.img or EFI/BOOT/BOOTX64.EFI)
-            if grep -qiE 'efi\.img$|efi/boot/bootx64\.efi$' "$ISO_LISTING"; then
+            if grep -qiE 'efi\.img(;1)?$|EFI/BOOT/BOOTX64\.EFI(;1)?$' "$ISO_LISTING"; then
                 pass "EFI boot files detected (UEFI boot support)"
             else
                 fail "EFI boot files not detected — ISO may not boot on UEFI systems"
