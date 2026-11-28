@@ -178,14 +178,14 @@ if $HAVE_ISOINFO; then
         if isoinfo -i "$ISO_PATH" -f 2>/dev/null > "$ISO_LISTING"; then
             # ISO 9660 names are upper case (/LIVE/VMLINUZ_...), so match case-insensitively.
             # Check for kernel (vmlinuz or vmlinuz-* in /live/)
-            if grep -qiE '^/live/vmlinuz' "$ISO_LISTING"; then
+            if grep -qiE '^/live/vmlinuz\.?(;1)?$' "$ISO_LISTING"; then
                 pass "Kernel (live/vmlinuz) found"
             else
                 fail "Kernel (live/vmlinuz) not found in ISO"
             fi
 
             # Check for initrd (initrd.img or initrd.img-* in /live/)
-            if grep -qiE '^/live/initrd' "$ISO_LISTING"; then
+            if grep -qiE '^/live/initrd\.img\.?(;1)?$' "$ISO_LISTING"; then
                 pass "Initrd (live/initrd*) found"
             else
                 fail "Initrd not found in ISO"

@@ -1,0 +1,32 @@
+#!/bin/bash
+# Bright OS live-build binary hook: give the live kernel and initrd stable names.
+#
+# live-build names the files /live/vmlinuz-<version> and /live/initrd.img-<version>.
+# grub.cfg boots /live/vmlinuz and /live/initrd.img, so GRUB cannot find them
+# ("file /live/vmlinuz not found"). This hook renames the versioned files before
+# the ISO is written. It runs before binary sha256sum and ISO creation.
+#
+# Renaming (not copying) keeps the ISO size unchanged.
+
+set -e
+
+LIVE=""
+for d in binary/live live; do
+    if [ -d "$d" ]; then LIVE="$d"; break; fi
+done
+if [ -z "$LIVE" ]; then
+    echo "ERROR: live/ directory not found in the binary tree" >&2
+    exit 1
+fi
+
+kernel=$(ls "$LIVE"/vmlinuz-* 2>/dev/null | head -n 1 || true)
+initrd=$(ls "$LIVE"/initrd.img-* 2>/dev/null | head -n 1 || true)
+
+if [ -z "$kernel" ] || [ -z "$initrd" ]; then
+    echo "ERROR: kernel or initrd not found in $LIVE (kernel='$kernel' initrd='$initrd')" >&2
+    exit 1
+fi
+
+mv -f "$kernel" "$LIVE/vmlinuz"
+mv -f "$initrd" "$LIVE/initrd.img"
+echo "Bright OS: live kernel renamed $(basename "$kernel") -> vmlinuz, initrd -> initrd.img"
