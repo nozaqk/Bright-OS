@@ -439,10 +439,26 @@ jobs:
           # The ISO's Rock Ridge names are /live/vmlinuz and /live/initrd.img.
           KERNEL="${RUNNER_TEMP:-/tmp}/vmlinuz"
           INITRD="${RUNNER_TEMP:-/tmp}/initrd.img"
-          if ! xorriso -osirrox on -indev "$ISO" \
-                -extract /live/vmlinuz "$KERNEL" -extract /live/initrd.img "$INITRD" >/dev/null 2>&1 \
+          # Find the kernel and initrd by name: Rock Ridge first, then ISO 9660
+          # names (live-build writes versioned or upper-case names).
+          find_iso_path() {
+            isoinfo -R -i "$ISO" -f 2>/dev/null | grep -iE "^/live/$1" | head -n 1
+          }
+          K_PATH=$(find_iso_path 'vmlinuz')
+          I_PATH=$(find_iso_path 'initrd')
+          if [ -z "$K_PATH" ] || [ -z "$I_PATH" ]; then
+            K_PATH=$(isoinfo -i "$ISO" -f 2>/dev/null | grep -iE '^/live/vmlinuz' | head -n 1)
+            I_PATH=$(isoinfo -i "$ISO" -f 2>/dev/null | grep -iE '^/live/initrd' | head -n 1)
+          fi
+          echo "Kernel path in ISO: '$K_PATH'  initrd path: '$I_PATH'"
+          if [ -z "$K_PATH" ] || [ -z "$I_PATH" ] \
+             || ! xorriso -osirrox on -indev "$ISO" -extract "$K_PATH" "$KERNEL" -extract "$I_PATH" "$INITRD" \
+                  >"${RUNNER_TEMP:-/tmp}/xorriso-extract.log" 2>&1 \
              || [ ! -s "$KERNEL" ] || [ ! -s "$INITRD" ]; then
-            echo "::error::could not extract /live/vmlinuz and /live/initrd.img from the ISO"
+            echo "::error::could not extract the live kernel and initrd from the ISO"
+            cat "${RUNNER_TEMP:-/tmp}/xorriso-extract.log" 2>/dev/null | tail -20
+            echo "ISO files under /live:"
+            isoinfo -R -i "$ISO" -f 2>/dev/null | grep -i '^/live' | head -n 30
             echo "boot_exit=1" >> "$GITHUB_OUTPUT"
             exit 0
           fi
