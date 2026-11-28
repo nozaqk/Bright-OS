@@ -46,6 +46,11 @@ on:
         required: false
         default: false
         type: boolean
+      qemu_mem:
+        description: 'RAM in MB for the QEMU boot test (used to find the smallest size that boots)'
+        required: false
+        default: '2048'
+        type: string
 
 permissions:
   contents: read
@@ -426,15 +431,30 @@ jobs:
             exit 0
           fi
           ISO="${{ steps.build.outputs.iso_path }}"
+          MEM="${{ inputs.qemu_mem || '2048' }}"
           SERIAL="${RUNNER_TEMP:-/tmp}/boot-serial.log"
           rm -f "$SERIAL"
+          # Boot the live kernel and initrd directly, not through GRUB: the GRUB
+          # menu's timer and keys do not run under QEMU in this environment.
+          # The ISO's Rock Ridge names are /live/vmlinuz and /live/initrd.img.
+          KERNEL="${RUNNER_TEMP:-/tmp}/vmlinuz"
+          INITRD="${RUNNER_TEMP:-/tmp}/initrd.img"
+          if ! xorriso -osirrox on -indev "$ISO" \
+                -extract /live/vmlinuz "$KERNEL" -extract /live/initrd.img "$INITRD" >/dev/null 2>&1 \
+             || [ ! -s "$KERNEL" ] || [ ! -s "$INITRD" ]; then
+            echo "::error::could not extract /live/vmlinuz and /live/initrd.img from the ISO"
+            echo "boot_exit=1" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           ACCEL=tcg
           [ -w /dev/kvm ] && ACCEL=kvm
-          echo "Booting $ISO with accelerator: $ACCEL"
+          echo "Booting $ISO (kernel direct, ${MEM} MB RAM) with accelerator: $ACCEL"
           MON="${RUNNER_TEMP:-/tmp}/qemu-mon.sock"
           rm -f "$MON"
-          qemu-system-x86_64 -machine "q35,accel=$ACCEL" -m 2048 -smp 2 \
-            -cdrom "$ISO" -boot d -display none -serial "file:$SERIAL" \
+          qemu-system-x86_64 -machine "q35,accel=$ACCEL" -m "$MEM" -smp 2 \
+            -kernel "$KERNEL" -initrd "$INITRD" \
+            -append "boot=live console=ttyS0,115200" \
+            -cdrom "$ISO" -display none -serial "file:$SERIAL" \
             -monitor "unix:$MON,server,nowait" \
             -no-reboot -netdev user,id=n0 -device e1000,netdev=n0 &
           QPID=$!
@@ -455,7 +475,7 @@ jobs:
           fi
           kill "$QPID" 2>/dev/null; wait "$QPID" 2>/dev/null
           cp "$SERIAL" "build/output/${{ env.BRIGHT_EDITION }}/boot-serial.log" 2>/dev/null
-          echo "Boot result: $RESULT (serial log: $(wc -l < "$SERIAL" 2>/dev/null || echo 0) lines)"
+          echo "Boot result: $RESULT at ${MEM} MB RAM (serial log: $(wc -l < "$SERIAL" 2>/dev/null || echo 0) lines)"
           tail -40 "$SERIAL" 2>/dev/null
           if [ "$RESULT" = "login-prompt" ]; then
             echo "boot_exit=0" >> "$GITHUB_OUTPUT"
