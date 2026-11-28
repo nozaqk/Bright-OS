@@ -49,6 +49,14 @@ else
     fail "GRUB entries missing 'boot=live' parameter"
 fi
 
+# GRUB must locate the live medium by its kernel file before loading it.
+# Without this, entries fail on real hardware ("file /live/vmlinuz not found").
+if grep -qE '^search .*--file --set=root /live/vmlinuz' "$GRUB_CFG"; then
+    pass "grub.cfg searches for the live medium (/live/vmlinuz) before loading the kernel"
+else
+    fail "grub.cfg does not search for the live medium; entries fail with 'file /live/vmlinuz not found' on USB"
+fi
+
 # Must have linux/initrd lines
 if grep -q "linux /live/vmlinuz" "$GRUB_CFG" && grep -q "initrd /live/initrd" "$GRUB_CFG"; then
     pass "GRUB entries reference /live/vmlinuz and /live/initrd.img"
