@@ -34,7 +34,7 @@ def main() -> int:
     key_pkgs = [
         "sddm", "kwin-wayland", "plasma-desktop", "calamares", "aura-core-service",
         "waydroid", "labwc", "linux-image-amd64", "firefox-esr",
-        "policykit-1", "xdg-desktop-portal", "pipewire", "grub-pc",
+        "polkitd", "xdg-desktop-portal", "pipewire", "grub-pc",
     ]
     key_index = {n: v for (n, v) in installed}
     for k in key_pkgs:
