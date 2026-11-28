@@ -579,10 +579,10 @@ class PackageListTests(unittest.TestCase):
         self.all_pkgs = set(self.plist.splitlines()) | set(self.core_plist.splitlines())
 
     def test_required_packages(self):
-        # Phase 6.3: some of these (python3, dbus, systemd, policykit-1)
+        # Phase 6.3: some of these (python3, dbus, systemd, polkitd)
         # ship in core.list.chroot. Check either location.
         for pkg in ("python3", "python3-dbus", "python3-gi", "python3-yaml",
-                    "python3-psutil", "dbus", "systemd", "policykit-1",
+                    "python3-psutil", "dbus", "systemd", "polkitd",
                     "gir1.2-polkit-1.0"):
             self.assertIn(pkg, self.all_pkgs,
                           f"Missing package: {pkg} (not in aura-core or core)")

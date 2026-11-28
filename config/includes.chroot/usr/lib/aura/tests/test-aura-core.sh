@@ -370,7 +370,7 @@ fi
 echo ""
 echo "--- Package list consistency ---"
 # Check that aura-core.list.chroot references required packages
-for pkg in python3 python3-dbus python3-gi python3-yaml python3-psutil dbus systemd policykit-1 gir1.2-polkit-1.0; do
+for pkg in python3 python3-dbus python3-gi python3-yaml python3-psutil dbus systemd polkitd gir1.2-polkit-1.0; do
     if grep -q "^$pkg$" config/package-lists/aura-core.list.chroot; then
         pass "Package list includes: $pkg"
     else
