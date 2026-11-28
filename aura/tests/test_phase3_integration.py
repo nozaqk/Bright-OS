@@ -184,7 +184,7 @@ class PackageListTests(unittest.TestCase):
     """Verify package lists reference required packages.
 
     Phase 6.3: AURA relies on some packages that ship in core.list.chroot
-    (e.g. python3, dbus, systemd, policykit-1). Tests accept a package if it
+    (e.g. python3, dbus, systemd, polkitd). Tests accept a package if it
     appears in EITHER list.
     """
 
@@ -204,7 +204,7 @@ class PackageListTests(unittest.TestCase):
             self._assert_pkg(pkg)
 
     def test_required_system_packages(self):
-        for pkg in ("dbus", "systemd", "policykit-1"):
+        for pkg in ("dbus", "systemd", "polkitd"):
             self._assert_pkg(pkg)
 
     def test_polkit_gir_package(self):
