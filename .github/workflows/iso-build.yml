@@ -462,6 +462,21 @@ jobs:
             echo "boot_exit=1" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          # Diagnostic: what the initramfs is made of (size per top-level part).
+          # Non-fatal; uses the initramfs-tools unpacker.
+          if command -v unmkinitramfs >/dev/null 2>&1 || apt-get install -y -qq initramfs-tools-core >/dev/null 2>&1; then
+            IDIR="${RUNNER_TEMP:-/tmp}/initrd-tree"
+            rm -rf "$IDIR" && mkdir -p "$IDIR"
+            if unmkinitramfs "$INITRD" "$IDIR" >/dev/null 2>&1; then
+              echo "Initramfs size on disk: $(du -sh "$INITRD" | cut -f1); unpacked contents:"
+              du -sh "$IDIR"/main/* "$IDIR"/early/* 2>/dev/null | sort -rh | head -n 12 || true
+              echo "Largest directories under lib/firmware and lib/modules:"
+              du -sh "$IDIR"/main/lib/firmware/* 2>/dev/null | sort -rh | head -n 8 || true
+              du -sh "$IDIR"/main/lib/modules/*/* 2>/dev/null | sort -rh | head -n 8 || true
+            else
+              echo "::warning::could not unpack the initramfs for the size diagnostic"
+            fi
+          fi
           ACCEL=tcg
           [ -w /dev/kvm ] && ACCEL=kvm
           echo "Booting $ISO (kernel direct, ${MEM} MB RAM) with accelerator: $ACCEL"
