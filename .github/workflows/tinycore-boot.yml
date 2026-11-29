@@ -39,7 +39,7 @@ jobs:
       - name: Download the Tiny Core ISO
         shell: bash
         env:
-          CORE_URL: ${{ inputs.core_url }}
+          CORE_URL: ${{ inputs.core_url || 'https://tinycorelinux.net/17.x/x86_64/release/CorePure64-17.1.iso' }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/tc"
@@ -62,7 +62,7 @@ jobs:
       - name: Boot test in QEMU
         shell: bash
         env:
-          MEM: ${{ inputs.mem_mb }}
+          MEM: ${{ inputs.mem_mb || '512' }}
         run: |
           set -euo pipefail
           bash tools/tinycore/boot-test.sh "$RUNNER_TEMP/tc/bright-tc.iso" "$MEM" 600
@@ -71,7 +71,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: bright-tinycore-base-${{ inputs.mem_mb }}mb
+          name: bright-tinycore-base-${{ inputs.mem_mb || '512' }}mb
           path: ${{ runner.temp }}/tc/bright-tc.iso
           if-no-files-found: ignore
           retention-days: 7
