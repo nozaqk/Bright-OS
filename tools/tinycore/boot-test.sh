@@ -10,7 +10,8 @@ set -euo pipefail
 ISO="${1:?usage: $0 <base.iso> <mem-mb> [timeout]}"
 MEM="${2:?memory in MB}"
 TIMEOUT="${3:-600}"
-MARKER="BRIGHT_OS_BOOT_OK"
+MARKER="${BOOT_MARKER:-BRIGHT_OS_BOOT_OK}"
+FAIL_MARKER="${BOOT_FAIL_MARKER:-}"
 
 for tool in xorriso qemu-system-x86_64; do
   command -v "$tool" >/dev/null 2>&1 || { echo "missing tool: $tool" >&2; exit 1; }
@@ -48,6 +49,7 @@ for _ in $(seq 1 "$TIMEOUT"); do
   sleep 1
   if grep -q "$MARKER" "$SERIAL" 2>/dev/null; then RESULT="booted"; break; fi
   if grep -q "Kernel panic" "$SERIAL" 2>/dev/null; then RESULT="kernel-panic"; break; fi
+  if [ -n "$FAIL_MARKER" ] && grep -q "$FAIL_MARKER" "$SERIAL" 2>/dev/null; then RESULT="marker-failed"; break; fi
   kill -0 "$QPID" 2>/dev/null || { RESULT="qemu-exited"; break; }
 done
 
