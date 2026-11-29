@@ -9,3 +9,4 @@ py3.14gobject
 polkit
 polkit-gir
 gtk3
+gtk3-gir
