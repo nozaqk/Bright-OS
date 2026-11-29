@@ -295,7 +295,11 @@ class SettingsPageTests(unittest.TestCase):
 
     def make(self, values=None, ui=None, running=False, logs=""):
         self.client = FakeAppsClient()
-        self.config = FakeConfig(values)
+        stored = {f"{sec}/{key}": str(default).lower()
+                  for _t, items in gtk_gui.SETTING_GROUPS
+                  for sec, key, _label, default in items}
+        stored.update(values or {})
+        self.config = FakeConfig(stored)
         self.ui = ui or FakeUi()
         return gtk_gui.SettingsPage(self.client, config=self.config, ui=self.ui,
                                     runner=gtk_gui.immediate_runner,
