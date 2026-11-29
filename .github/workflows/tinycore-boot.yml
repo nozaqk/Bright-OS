@@ -21,9 +21,13 @@ permissions:
 
 jobs:
   boot:
-    name: Remaster and boot Tiny Core base
+    name: Remaster and boot Tiny Core base at ${{ matrix.mem }} MB
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        mem: ['512', '384', '256', '192', '128']
     env:
       DEBIAN_FRONTEND: noninteractive
     steps:
@@ -39,14 +43,30 @@ jobs:
       - name: Download the Tiny Core ISO
         shell: bash
         env:
-          CORE_URL: ${{ inputs.core_url || 'https://tinycorelinux.net/17.x/x86_64/release/CorePure64-17.1.iso' }}
+          CORE_URL: ${{ inputs.core_url }}
         run: |
-          set -euo pipefail
+          set -uo pipefail
           mkdir -p "$RUNNER_TEMP/tc"
-          if ! curl -fL --retry 3 -o "$RUNNER_TEMP/tc/core.iso" "$CORE_URL"; then
-            echo "::error::could not download $CORE_URL from this runner"
+          # Try the user's URL first, then known mirrors with the same layout.
+          urls=(
+            "${CORE_URL:-}"
+            "https://tinycorelinux.net/17.x/x86_64/release/CorePure64-17.1.iso"
+            "https://tinycorelinux.mirrorservice.org/17.x/x86_64/release/CorePure64-17.1.iso"
+            "https://ftp.icm.edu.pl/packages/linux-tinycorelinux/17.x/x86_64/release/CorePure64-17.1.iso"
+          )
+          got=""
+          for u in "${urls[@]}"; do
+            [ -n "$u" ] || continue
+            echo "trying $u"
+            if curl -fL --retry 2 --connect-timeout 20 -o "$RUNNER_TEMP/tc/core.iso" "$u"; then
+              got="$u"; break
+            fi
+          done
+          if [ -z "$got" ]; then
+            echo "::error::no Tiny Core mirror could be downloaded from this runner"
             exit 1
           fi
+          echo "downloaded from $got"
           sha256sum "$RUNNER_TEMP/tc/core.iso" | tee "$RUNNER_TEMP/tc/core.sha256"
           ls -l "$RUNNER_TEMP/tc/core.iso"
 
@@ -62,7 +82,7 @@ jobs:
       - name: Boot test in QEMU
         shell: bash
         env:
-          MEM: ${{ inputs.mem_mb || '512' }}
+          MEM: ${{ matrix.mem }}
         run: |
           set -euo pipefail
           bash tools/tinycore/boot-test.sh "$RUNNER_TEMP/tc/bright-tc.iso" "$MEM" 600
@@ -71,7 +91,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: bright-tinycore-base-${{ inputs.mem_mb || '512' }}mb
+          name: bright-tinycore-base-${{ matrix.mem }}mb
           path: ${{ runner.temp }}/tc/bright-tc.iso
           if-no-files-found: ignore
           retention-days: 7
