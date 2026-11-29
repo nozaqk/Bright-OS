@@ -492,7 +492,9 @@ jobs:
           kill "$QPID" 2>/dev/null; wait "$QPID" 2>/dev/null
           cp "$SERIAL" "build/output/${{ env.BRIGHT_EDITION }}/boot-serial.log" 2>/dev/null
           echo "Boot result: $RESULT at ${MEM} MB RAM (serial log: $(wc -l < "$SERIAL" 2>/dev/null || echo 0) lines)"
-          tail -40 "$SERIAL" 2>/dev/null
+          # On a failed boot print the whole serial log (it is short) so the
+          # job log shows where live-boot stopped.
+          if [ "$RESULT" = "login-prompt" ]; then tail -40 "$SERIAL" 2>/dev/null; else cat "$SERIAL" 2>/dev/null; fi
           if [ "$RESULT" = "login-prompt" ]; then
             echo "boot_exit=0" >> "$GITHUB_OUTPUT"
           else
