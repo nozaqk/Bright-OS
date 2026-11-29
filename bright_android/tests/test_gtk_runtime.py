@@ -224,6 +224,9 @@ class ApplicationsPageTests(_HarnessCase):
         page = self._page(ui)
         apk = Path(tempfile.mkdtemp()) / "example.apk"
         apk.write_bytes(b"x")
+        # The service refuses installs while the runtime is stopped. Start it so
+        # the request reaches the injected install failure.
+        self.client().start_runtime()
         try:
             page._do_install(str(apk))
             pump(lambda: ui.critical or ui.info)
