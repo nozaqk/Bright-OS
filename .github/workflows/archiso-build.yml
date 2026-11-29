@@ -1,0 +1,44 @@
+name: Arch ISO Build
+
+# Builds the Bright OS ISO on an Arch Linux base (archiso), not Debian/Ubuntu.
+# Manual runs only. Publishes the ISO as a workflow artifact, no release.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:latest
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install archiso
+        shell: bash
+        run: |
+          set -euo pipefail
+          pacman -Syu --noconfirm
+          pacman -S --noconfirm --needed archiso
+
+      - name: Build the ISO
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/build/output/archiso" "$GITHUB_WORKSPACE/build/work/archiso"
+          mkarchiso -v \
+            -w "$GITHUB_WORKSPACE/build/work/archiso" \
+            -o "$GITHUB_WORKSPACE/build/output/archiso" \
+            "$GITHUB_WORKSPACE/build/archiso"
+          ls -lh "$GITHUB_WORKSPACE/build/output/archiso"
+
+      - name: Upload ISO
+        uses: actions/upload-artifact@v4
+        with:
+          name: bright-os-archiso-x86_64
+          path: build/output/archiso/*.iso
+          if-no-files-found: error
+          retention-days: 7
