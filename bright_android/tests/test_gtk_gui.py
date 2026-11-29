@@ -94,7 +94,8 @@ class WindowTests(unittest.TestCase):
         window = gtk_gui.BrightAndroidWindow(
             NoopClient(), status_fn=lambda: {"running": False},
             runner=gtk_gui.immediate_runner, ui=FakeUi(),
-            list_fn=lambda: (False, []), running_fn=lambda: False)
+            list_fn=lambda: (False, []), running_fn=lambda: False,
+            config=FakeConfig(), compat_check_fn=lambda: {})
         self.assertEqual(window.notebook.get_n_pages(), len(gtk_gui.BrightAndroidWindow.PAGES))
         window.destroy()
 
@@ -134,6 +135,12 @@ class FakeAppsClient:
 
     def uninstall_app(self, package, progress_cb=None):
         self.calls.append(("uninstall", package))
+
+    def stop_runtime(self, progress_cb=None):
+        self.calls.append(("stop",))
+
+    def set_configs(self, changes, progress_cb=None):
+        self.calls.append(("set_configs", list(changes)))
 
 
 @unittest.skipUnless(gtk_gui.GTK_AVAILABLE, "needs PyGObject with GTK3")
@@ -227,6 +234,137 @@ class ApplicationsPageTests(unittest.TestCase):
         page.launch_app("com.missing")
         self.assertEqual(ui.notes[-1][0], "Launch Failed")
         self.assertTrue(ui.notes[-1][2])
+
+
+class FakeConfig:
+    """Dict-backed stand-in for bright_android.core.config."""
+
+    def __init__(self, values=None):
+        self.values = dict(values or {})
+
+    def get_bool(self, section, key, default):
+        raw = self.values.get(f"{section}/{key}")
+        if raw is None:
+            return default
+        return str(raw).lower() == "true"
+
+    def get_value(self, section, key, default=None):
+        return self.values.get(f"{section}/{key}", default)
+
+
+class ComputeChangesTests(unittest.TestCase):
+
+    def test_unchanged_values_send_nothing(self):
+        store = {("a", "b"): "true"}
+        changes = gtk_gui.compute_changes({("a", "b"): True}, lambda s, k: store.get((s, k)))
+        self.assertEqual(changes, [])
+
+    def test_changed_value_is_sent(self):
+        store = {("a", "b"): "false"}
+        changes = gtk_gui.compute_changes({("a", "b"): True}, lambda s, k: store.get((s, k)))
+        self.assertEqual(changes, [("a/b", True)])
+
+    def test_missing_value_is_sent(self):
+        changes = gtk_gui.compute_changes({("a", "b"): False}, lambda s, k: None)
+        self.assertEqual(changes, [("a/b", False)])
+
+
+class ReportTextTests(unittest.TestCase):
+
+    def test_report_shows_status_and_waydroid_state(self):
+        report = {
+            "hardware_readiness": {"status": "supported", "summary": "Ready", "blockers": [],
+                                   "warnings": [], "recommendations": []},
+            "can_install": True, "can_run": False,
+            "packages": {"waydroid_installed": False},
+        }
+        text = gtk_gui.build_report_text(report)
+        self.assertIn("Overall status: [OK] Ready", text)
+        self.assertIn("Can install runtime: YES", text)
+        self.assertIn("Waydroid installed: no", text)
+
+    def test_blockers_are_listed(self):
+        report = {"hardware_readiness": {"status": "unsupported", "summary": "No",
+                                         "blockers": ["no binder"]}}
+        text = gtk_gui.build_report_text(report)
+        self.assertIn("[NO] no binder", text)
+
+
+@unittest.skipUnless(gtk_gui.GTK_AVAILABLE, "needs PyGObject with GTK3")
+class SettingsPageTests(unittest.TestCase):
+
+    def make(self, values=None, ui=None, running=False, logs=""):
+        self.client = FakeAppsClient()
+        self.config = FakeConfig(values)
+        self.ui = ui or FakeUi()
+        return gtk_gui.SettingsPage(self.client, config=self.config, ui=self.ui,
+                                    runner=gtk_gui.immediate_runner,
+                                    running_fn=lambda: running,
+                                    logs_fn=lambda n: logs)
+
+    def test_loads_stored_values_into_checkboxes(self):
+        page = self.make(values={"runtime/auto_start": "true"})
+        self.assertTrue(page.checks[("runtime", "auto_start")].get_active())
+        self.assertFalse(page.checks[("storage", "shared_documents")].get_active())
+
+    def test_save_without_changes_says_so(self):
+        ui = FakeUi()
+        page = self.make(ui=ui)
+        page.save_settings()
+        self.assertEqual(ui.notes[-1][0], "Settings Saved")
+        self.assertEqual(self.client.calls, [])
+
+    def test_save_sends_only_changed_values(self):
+        page = self.make()
+        page.checks[("runtime", "auto_start")].set_active(True)
+        page.save_settings()
+        self.assertEqual(self.client.calls, [("set_configs", [("runtime/auto_start", True)])])
+
+    def test_restart_needs_confirmation(self):
+        page = self.make(ui=FakeUi(confirms=[False]))
+        page.restart_runtime()
+        self.assertEqual(self.client.calls, [])
+
+    def test_restart_stops_then_starts_when_running(self):
+        page = self.make(ui=FakeUi(confirms=[True]), running=True)
+        page.restart_runtime()
+        self.assertEqual(self.client.calls, [("stop",), ("start",)])
+
+    def test_remove_data_needs_two_confirmations(self):
+        ui = FakeUi(confirms=[True, False])
+        page = self.make(ui=ui)
+        page.remove_data()
+        self.assertEqual(ui.notes, [])
+        self.assertEqual(len(ui.asked), 2)
+
+    def test_remove_data_reports_not_implemented_after_two_yes(self):
+        ui = FakeUi(confirms=[True, True])
+        page = self.make(ui=ui)
+        page.remove_data()
+        self.assertEqual(ui.notes[-1][0], "Not Implemented")
+
+    def test_logs_are_shown_in_a_text_dialog(self):
+        shown = {}
+
+        class LogUi(FakeUi):
+            def show_text(self, title, text):
+                shown["title"], shown["text"] = title, text
+
+        page = self.make(ui=LogUi(), logs="boot ok")
+        page.show_logs()
+        self.assertEqual(shown["text"], "boot ok")
+
+
+@unittest.skipUnless(gtk_gui.GTK_AVAILABLE, "needs PyGObject with GTK3")
+class CompatibilityPageTests(unittest.TestCase):
+
+    def test_check_result_is_shown(self):
+        report = {"hardware_readiness": {"status": "supported", "summary": "Ready"}}
+        page = gtk_gui.CompatibilityPage(check_fn=lambda: report,
+                                         runner=gtk_gui.immediate_runner)
+        page.run_check()
+        start, end = page.buffer.get_bounds()
+        self.assertIn("Overall status: [OK] Ready", page.buffer.get_text(start, end, False))
 
 
 class ImportTests(unittest.TestCase):

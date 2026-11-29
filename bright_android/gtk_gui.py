@@ -181,6 +181,20 @@ class Ui:
         dialog.run()
         dialog.destroy()
 
+    def show_text(self, title: str, text: str) -> None:
+        dialog = Gtk.Dialog(title=title, transient_for=self.parent, modal=True)
+        dialog.add_button("Close", Gtk.ResponseType.CLOSE)
+        view = Gtk.TextView(editable=False, cursor_visible=False, monospace=True)
+        view.get_buffer().set_text(text)
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_min_content_width(600)
+        scroller.set_min_content_height(400)
+        scroller.add(view)
+        dialog.get_content_area().pack_start(scroller, True, True, 0)
+        dialog.show_all()
+        dialog.run()
+        dialog.destroy()
+
     def choose_apk(self):
         chooser = Gtk.FileChooserDialog(title="Select APK File", transient_for=self.parent,
                                         action=Gtk.FileChooserAction.OPEN)
@@ -394,6 +408,327 @@ class ApplicationsPage(Gtk.Box if GTK_AVAILABLE else object):
         self.refresh_apps()
 
 
+def build_report_text(report: dict) -> str:
+    """Turn a compatibility report into the text the Compatibility page shows.
+
+    Pure function (no GTK), so the report wording is testable on any host.
+    """
+    hw = report.get("hardware_readiness", {})
+    lines = ["=== Bright Android Hardware Readiness Report ===", ""]
+    icon = {"supported": "OK", "supported_with_limitations": "WARN",
+            "unsupported": "NO"}.get(hw.get("status", ""), "?")
+    lines.append(f"Overall status: [{icon}] {hw.get('summary', 'Unknown')}")
+    lines.append("")
+
+    if hw.get("blockers"):
+        lines.append("--- Blocking Issues ---")
+        lines += [f"  [NO] {b}" for b in hw["blockers"]]
+        lines.append("")
+    if hw.get("warnings"):
+        lines.append("--- Limitations / Warnings ---")
+        lines += [f"  [WARN] {w}" for w in hw["warnings"]]
+        lines.append("")
+    if hw.get("recommendations"):
+        lines.append("--- Recommendations ---")
+        lines += [f"  - {r}" for r in hw["recommendations"]]
+        lines.append("")
+
+    lines.append(f"Can install runtime: {'YES' if report.get('can_install') else 'NO'}")
+    lines.append(f"Can run apps now:    {'YES' if report.get('can_run') else 'NO'}")
+    lines.append("")
+
+    cpu = report.get("cpu", {})
+    lines.append("--- CPU & Architecture ---")
+    lines.append(f"  Architecture: {cpu.get('arch', '?')} "
+                 f"({'ok' if cpu.get('compatible') else 'not compatible'}; x86_64 required)")
+    lines.append(f"  CPU cores: {cpu.get('cores', '?')}")
+    if cpu.get("model"):
+        lines.append(f"  Model: {cpu['model']}")
+    lines.append("")
+
+    binder = report.get("binder", {})
+    memfd = report.get("memfd", {})
+    lines.append("--- Kernel & Memory ---")
+    lines.append(f"  Binder: {'available' if binder.get('binder_available') else 'not available'}")
+    if binder.get("module_needs_loading"):
+        lines.append("    Module needs loading: pkexec modprobe binder_linux")
+    lines += [f"    {d}" for d in binder.get("details", [])]
+    lines.append(f"  memfd: {'available' if memfd.get('memfd_available') else 'missing'}")
+    lines += [f"    {d}" for d in memfd.get("details", [])]
+    lines.append("")
+
+    wayland = report.get("wayland", {})
+    gfx = report.get("graphics", {})
+    lines.append("--- Session & Graphics ---")
+    lines.append(f"  Wayland session: {'running' if wayland.get('wayland_available') else 'not detected'}")
+    lines += [f"    {d}" for d in wayland.get("details", [])]
+    lines.append(f"  GPU: {gfx.get('renderer', 'unknown')}")
+    lines.append(f"  Vendor: {gfx.get('vendor', 'unknown')}")
+    lines.append(f"  OpenGL: {gfx.get('gl_version', 'unknown')}")
+    if gfx.get("software_rendering"):
+        lines.append("  Warning: software rendering detected (very slow)")
+    lines += [f"    {d}" for d in gfx.get("details", [])]
+    lines.append("")
+
+    ram = report.get("ram", {})
+    swap = report.get("swap", {})
+    lines.append("--- Memory ---")
+    lines.append(f"  RAM total: {ram.get('total_mb', 0)} MB  (available: {ram.get('available_mb', 0)} MB)")
+    lines += [f"    {d}" for d in ram.get("details", [])]
+    if not swap.get("swap_available"):
+        lines.append(f"  Swap: {swap.get('swap_total_mb', 0)} MB (none configured)")
+    else:
+        lines.append(f"  Swap: {swap.get('swap_total_mb', 0)} MB ({swap.get('swap_free_mb', 0)} MB free)")
+    lines += [f"    {d}" for d in swap.get("details", [])]
+    lines.append("")
+
+    disk = report.get("disk", {})
+    lines.append("--- Storage ---")
+    lines.append(f"  Free space: {disk.get('available_gb', 0):.1f} GB of {disk.get('total_gb', 0):.1f} GB")
+    lines += [f"    {d}" for d in disk.get("details", [])]
+    lines.append("")
+
+    pkgs = report.get("packages", {})
+    init = report.get("initialized", {})
+    lines.append("--- Runtime Status ---")
+    if pkgs.get("waydroid_installed"):
+        lines.append(f"  Waydroid installed: yes {pkgs.get('waydroid_version', '')}".rstrip())
+    else:
+        lines.append("  Waydroid installed: no (install: sudo apt install waydroid)")
+    lines.append(f"  Android image: {'initialized' if init.get('initialized') else 'not initialized'}")
+    lines += [f"    {d}" for d in init.get("details", [])]
+    lines.append(f"  Running now: {'YES' if report.get('running') else 'NO'}")
+    return "\n".join(lines)
+
+
+def default_run_check() -> dict:
+    from bright_android.core import compatibility
+    return compatibility.run_full_check()
+
+
+class CompatibilityPage(Gtk.Box if GTK_AVAILABLE else object):
+    """Compatibility report (port of CompatibilityPage). The text is built by build_report_text."""
+
+    def __init__(self, check_fn: Callable[[], dict] = default_run_check,
+                 runner: Callable = run_in_background):
+        if not GTK_AVAILABLE:
+            raise RuntimeError("GTK3 is not available")
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        self.set_border_width(24)
+        self.check_fn = check_fn
+        self.runner = runner
+
+        title = Gtk.Label(label="Compatibility Check", xalign=0)
+        self.pack_start(title, False, False, 0)
+
+        self.buffer = Gtk.TextBuffer()
+        view = Gtk.TextView(buffer=self.buffer, editable=False, cursor_visible=False,
+                            monospace=True, wrap_mode=Gtk.WrapMode.WORD)
+        scroller = Gtk.ScrolledWindow()
+        scroller.add(view)
+        self.pack_start(scroller, True, True, 0)
+
+        self.recheck_btn = Gtk.Button(label="Re-check")
+        self.recheck_btn.connect("clicked", lambda *_: self.run_check())
+        self.pack_start(self.recheck_btn, False, False, 0)
+
+    def run_check(self) -> None:
+        result: dict = {}
+
+        def load(progress_cb=None):
+            result["report"] = self.check_fn()
+
+        def done(success: bool, error: str) -> None:
+            if success:
+                self.show_text(build_report_text(result.get("report", {})))
+            else:
+                self.show_text(f"Compatibility check failed: {error}")
+
+        self.runner(load, done)
+
+    def show_text(self, text: str) -> None:
+        self.buffer.set_text(text)
+
+
+SETTING_GROUPS = [
+    ("Startup", [
+        ("runtime", "auto_start", "Start Android automatically on login", False),
+        ("runtime", "start_on_demand", "Start Android when an app is launched", True),
+    ]),
+    ("Desktop Integration", [
+        ("integration", "clipboard_share", "Share clipboard between desktop and Android", True),
+        ("integration", "notification_forward", "Forward Android notifications to desktop", True),
+        ("integration", "app_integration", "Show Android apps in launcher", True),
+        ("appearance", "freeform_windows", "Freeform window mode (multi-window apps)", True),
+    ]),
+    ("Shared Folders", [
+        ("storage", "shared_downloads", "Downloads", True),
+        ("storage", "shared_documents", "Documents", False),
+        ("storage", "shared_pictures", "Pictures", False),
+    ]),
+    ("Developer Options", [
+        ("developer", "adb_enabled", "Enable ADB debugging (port 5555)", False),
+        ("developer", "show_logs", "Show runtime logs", False),
+        ("developer", "nogpu_mode", "Disable GPU acceleration (software rendering)", False),
+    ]),
+]
+
+
+def compute_changes(wanted: dict, current_value) -> list:
+    """Return (name, value) for settings whose checkbox differs from the stored value.
+
+    wanted maps (section, key) to the checkbox state. current_value(section, key)
+    returns the stored value or None. Only changed values are sent, so the service
+    authorizes and writes just what the user changed.
+    """
+    changes = []
+    for (section, key), want in wanted.items():
+        current = current_value(section, key)
+        if current is None or (str(current).lower() == "true") != bool(want):
+            changes.append((f"{section}/{key}", bool(want)))
+    return changes
+
+
+def default_config():
+    from bright_android.core import config
+    return config
+
+
+class SettingsPage(Gtk.Box if GTK_AVAILABLE else object):
+    """Startup, integration, storage, developer options and maintenance (port of SettingsPage)."""
+
+    def __init__(self, client, config=None, ui=None, runner: Callable = run_in_background,
+                 running_fn: Callable = default_running,
+                 logs_fn: Callable = lambda lines: ""):
+        if not GTK_AVAILABLE:
+            raise RuntimeError("GTK3 is not available")
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        self.set_border_width(24)
+        self.client = client
+        self.config = config or default_config()
+        self.ui = ui or Ui()
+        self.runner = runner
+        self.running_fn = running_fn
+        self.logs_fn = logs_fn
+        self.checks: dict = {}
+        self._busy = False
+
+        self.pack_start(Gtk.Label(label="Android Settings", xalign=0), False, False, 0)
+
+        scroller = Gtk.ScrolledWindow()
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        for group_title, items in SETTING_GROUPS:
+            frame = Gtk.Frame(label=group_title)
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            box.set_border_width(8)
+            for section, key, label, _default in items:
+                check = Gtk.CheckButton(label=label)
+                self.checks[(section, key)] = check
+                box.pack_start(check, False, False, 0)
+            frame.add(box)
+            content.pack_start(frame, False, False, 0)
+        scroller.add(content)
+        self.pack_start(scroller, True, True, 0)
+
+        maintenance = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.logs_btn = Gtk.Button(label="View Runtime Logs")
+        self.restart_btn = Gtk.Button(label="Restart Android Runtime")
+        self.remove_btn = Gtk.Button(label="Remove Android Data")
+        self.uninstall_btn = Gtk.Button(label="Uninstall Android Runtime")
+        self.logs_btn.connect("clicked", lambda *_: self.show_logs())
+        self.restart_btn.connect("clicked", lambda *_: self.restart_runtime())
+        self.remove_btn.connect("clicked", lambda *_: self.remove_data())
+        self.uninstall_btn.connect("clicked", lambda *_: self.uninstall_runtime())
+        for button in (self.logs_btn, self.restart_btn, self.remove_btn, self.uninstall_btn):
+            maintenance.pack_start(button, False, False, 0)
+        self.pack_start(maintenance, False, False, 0)
+
+        self.save_btn = Gtk.Button(label="Save Settings")
+        self.save_btn.connect("clicked", lambda *_: self.save_settings())
+        self.pack_start(self.save_btn, False, False, 0)
+
+        self.load_settings()
+
+    # --- load and save ------------------------------------------------
+
+    def load_settings(self) -> None:
+        for section, key, _label, default in (item for _t, items in SETTING_GROUPS for item in items):
+            self.checks[(section, key)].set_active(
+                self.config.get_bool(section, key, default))
+
+    def _set_busy(self, busy: bool) -> None:
+        self._busy = busy
+        self.save_btn.set_sensitive(not busy)
+        self.restart_btn.set_sensitive(not busy)
+
+    def save_settings(self) -> None:
+        if self._busy:
+            return
+        wanted = {key: check.get_active() for key, check in self.checks.items()}
+        changes = compute_changes(wanted, self.config.get_value)
+        if not changes:
+            self.ui.notify("Settings Saved", "No changes to save.")
+            return
+        self._set_busy(True)
+        self.runner(lambda progress_cb=None: self.client.set_configs(changes),
+                    self._on_settings_saved)
+
+    def _on_settings_saved(self, success: bool, error: str) -> None:
+        self._set_busy(False)
+        if success:
+            self.ui.notify("Settings Saved", "Android settings have been saved.")
+        else:
+            self.ui.notify("Settings Not Saved", error, error=True)
+
+    # --- maintenance --------------------------------------------------
+
+    def restart_runtime(self) -> None:
+        if self._busy:
+            return
+        if not self.ui.confirm("Restart Android", "Restart the Android runtime?"):
+            return
+
+        def restart(progress_cb=None):
+            if self.running_fn():  # read-only check
+                self.client.stop_runtime()
+            self.client.start_runtime()
+
+        self._set_busy(True)
+        self.runner(restart, self._on_restart_done)
+
+    def _on_restart_done(self, success: bool, error: str) -> None:
+        self._set_busy(False)
+        if success:
+            self.ui.notify("Restarted", "Android runtime restarted.")
+        else:
+            self.ui.notify("Restart Failed", error, error=True)
+
+    def remove_data(self) -> None:
+        if not self.ui.confirm("Remove Android Data",
+                               "This will delete ALL Android application data, including installed "
+                               "apps, photos, and settings inside Android.\n\n"
+                               "This action CANNOT be undone. Are you sure?"):
+            return
+        if not self.ui.confirm("Confirm Deletion",
+                               "Type ERASE to confirm deletion of all Android data."):
+            return
+        self.ui.notify("Not Implemented",
+                       "Data reset requires administrator privileges.\n"
+                       "Run: pkexec waydroid session stop && pkexec rm -rf /var/lib/waydroid/data")
+
+    def uninstall_runtime(self) -> None:
+        if self.ui.confirm("Uninstall Android Runtime",
+                           "This will remove the Android runtime and all associated data.\n\n"
+                           "Do you want to continue?"):
+            self.ui.notify("Uninstall", "Use your package manager to remove waydroid:\n"
+                                        "sudo apt remove waydroid")
+
+    def show_logs(self) -> None:
+        logs = self.logs_fn(200)
+        self.ui.show_text("Android Runtime Logs",
+                          logs if logs else "No logs available (is Android running?)")
+
+
 class PlaceholderPage(Gtk.Box if GTK_AVAILABLE else object):
     """Stands in for a page not yet ported from the Qt app."""
 
@@ -416,7 +751,9 @@ class BrightAndroidWindow(Gtk.Window if GTK_AVAILABLE else object):
                  runner: Callable = run_in_background, ui=None,
                  list_fn: Callable = default_list_apps,
                  running_fn: Callable = default_running,
-                 inspect_apk: Callable = default_inspect_apk):
+                 inspect_apk: Callable = default_inspect_apk,
+                 compat_check_fn: Callable = default_run_check,
+                 config=None, logs_fn: Callable = lambda lines: ""):
         if not GTK_AVAILABLE:
             raise RuntimeError("GTK3 is not available")
         super().__init__(title=APP_NAME)
@@ -430,13 +767,17 @@ class BrightAndroidWindow(Gtk.Window if GTK_AVAILABLE else object):
                                      inspect_apk=inspect_apk, runner=runner,
                                      running_fn=running_fn)
         self.notebook.append_page(self.apps, Gtk.Label(label="Applications"))
-        for title in self.PAGES[2:]:
-            self.notebook.append_page(PlaceholderPage(title), Gtk.Label(label=title))
+        self.settings = SettingsPage(client, config=config, ui=ui or Ui(self), runner=runner,
+                                     running_fn=running_fn, logs_fn=logs_fn)
+        self.notebook.append_page(self.settings, Gtk.Label(label="Settings"))
+        self.compat = CompatibilityPage(check_fn=compat_check_fn, runner=runner)
+        self.notebook.append_page(self.compat, Gtk.Label(label="Compatibility"))
 
         self.connect("destroy", Gtk.main_quit)
         self.show_all()
         self.home.refresh_status()
         self.apps.refresh_apps()
+        self.compat.run_check()
 
 
 def default_status() -> dict:
