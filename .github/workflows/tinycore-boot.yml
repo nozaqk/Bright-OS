@@ -1,6 +1,8 @@
 name: Tiny Core base boot test
 
 on:
+  push:
+    branches: [feat/tinycore-boot]
   workflow_dispatch:
     inputs:
       core_url:
