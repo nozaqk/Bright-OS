@@ -30,12 +30,23 @@ done
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/bright-tc.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
+# Run a command, keep its output, and show it if the command fails.
+run() {
+  local log="$WORK/last.log"
+  if ! "$@" >"$log" 2>&1; then
+    echo "error: command failed: $*" >&2
+    cat "$log" >&2
+    exit 1
+  fi
+}
+
 ISO_TREE="$WORK/iso"
 ROOTFS="$WORK/rootfs"
 mkdir -p "$ISO_TREE" "$ROOTFS"
 
 echo "==> unpacking $CORE_ISO"
-xorriso -osirrox on -indev "$CORE_ISO" -extract / "$ISO_TREE" >/dev/null 2>&1
+run xorriso -osirrox on -indev "$CORE_ISO" -extract / "$ISO_TREE"
+echo "    ISO contents:"; (cd "$ISO_TREE" && find . -maxdepth 3 | sed 's/^/      /' | head -n 40)
 
 # Tiny Core names its initramfs differently between releases and editions.
 CORE_GZ=""
@@ -53,7 +64,7 @@ done
 }
 
 echo "==> unpacking $CORE_GZ"
-(cd "$ROOTFS" && gzip -dc "$ISO_TREE/$CORE_GZ" | cpio -id --no-absolute-filenames --quiet)
+(cd "$ROOTFS" && gzip -dc "$ISO_TREE/$CORE_GZ" | cpio -id --no-absolute-filenames --quiet) || { echo "error: could not unpack $CORE_GZ" >&2; exit 1; }
 
 echo "==> applying overlay $OVERLAY"
 cp -a "$OVERLAY"/. "$ROOTFS"/
@@ -64,10 +75,10 @@ NEW_GZ="$WORK/new-core.gz"
 cp "$NEW_GZ" "$ISO_TREE/$CORE_GZ"
 
 echo "==> building $OUT_ISO"
-xorriso -as mkisofs -r -J -l -V "$VOLID" \
+run xorriso -as mkisofs -r -J -l -V "$VOLID" \
   -b boot/isolinux/isolinux.bin -c boot/isolinux/boot.cat \
   -no-emul-boot -boot-load-size 4 -boot-info-table \
-  -o "$OUT_ISO" "$ISO_TREE" >/dev/null 2>&1
+  -o "$OUT_ISO" "$ISO_TREE"
 
 echo "==> done"
 echo "    core initramfs: $(du -h "$NEW_GZ" | cut -f1)"
