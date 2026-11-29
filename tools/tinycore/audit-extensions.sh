@@ -32,7 +32,14 @@ wayland|^wayland[^/]*\.tcz$
 alsa|^alsa[^/]*\.tcz$
 udev|^(eudev|udev)[^/]*\.tcz$
 bluez|^bluez[^/]*\.tcz$
-wifi-wpa|^wpa[_-]?supplicant[^/]*\.tcz$'
+wifi-wpa|^wpa[_-]?supplicant[^/]*\.tcz$
+dbus-python3.14|^dbus-python3\.14\.tcz$
+pygobject|^py.*gobject[^/]*\.tcz$|^pygobject[^/]*\.tcz$
+gobject-introspection|^gobject-introspection[^/]*\.tcz$
+polkit-gir|^polkit-gir\.tcz$
+pyqt6|^(pyqt|PyQt)[^/]*\.tcz$
+networkmanager|^(networkmanager|NetworkManager)[^/]*\.tcz$
+flatpak|^flatpak[^/]*\.tcz$'
 
 {
   echo "# Tiny Core extension audit"
