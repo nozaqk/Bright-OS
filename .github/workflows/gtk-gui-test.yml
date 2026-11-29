@@ -27,6 +27,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          dbus-run-session -- xvfb-run -a /usr/bin/python3 -m unittest \
+          sudo -E dbus-run-session -- xvfb-run -a /usr/bin/python3 -m unittest \
             bright_android.tests.test_gtk_gui \
             bright_android.tests.test_gtk_runtime -v
