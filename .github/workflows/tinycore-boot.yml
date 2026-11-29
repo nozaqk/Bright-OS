@@ -1,0 +1,75 @@
+name: Tiny Core base boot test
+
+on:
+  workflow_dispatch:
+    inputs:
+      core_url:
+        description: 'Tiny Core ISO URL to remaster'
+        required: false
+        default: 'https://tinycorelinux.net/17.x/x86_64/release/CorePure64-17.1.iso'
+        type: string
+      mem_mb:
+        description: 'RAM for the boot test, MB'
+        required: false
+        default: '512'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  boot:
+    name: Remaster and boot Tiny Core base
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            xorriso cpio gzip qemu-system-x86
+
+      - name: Download the Tiny Core ISO
+        shell: bash
+        env:
+          CORE_URL: ${{ inputs.core_url }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/tc"
+          if ! curl -fL --retry 3 -o "$RUNNER_TEMP/tc/core.iso" "$CORE_URL"; then
+            echo "::error::could not download $CORE_URL from this runner"
+            exit 1
+          fi
+          sha256sum "$RUNNER_TEMP/tc/core.iso" | tee "$RUNNER_TEMP/tc/core.sha256"
+          ls -l "$RUNNER_TEMP/tc/core.iso"
+
+      - name: Remaster the ISO with the Bright overlay
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/tinycore/remaster.sh \
+            "$RUNNER_TEMP/tc/core.iso" \
+            "$RUNNER_TEMP/tc/bright-tc.iso" \
+            tools/tinycore/overlay
+
+      - name: Boot test in QEMU
+        shell: bash
+        env:
+          MEM: ${{ inputs.mem_mb }}
+        run: |
+          set -euo pipefail
+          bash tools/tinycore/boot-test.sh "$RUNNER_TEMP/tc/bright-tc.iso" "$MEM" 600
+
+      - name: Upload the remastered ISO
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bright-tinycore-base-${{ inputs.mem_mb }}mb
+          path: ${{ runner.temp }}/tc/bright-tc.iso
+          if-no-files-found: ignore
+          retention-days: 7
