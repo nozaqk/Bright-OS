@@ -157,6 +157,242 @@ class HomePage(Gtk.Box if GTK_AVAILABLE else object):
         self._operation("Initializing", self.client.initialize_runtime)
 
 
+class Ui:
+    """Dialog helpers. The default uses real GTK dialogs; tests pass a fake."""
+
+    def __init__(self, parent=None):
+        self.parent = parent
+
+    def confirm(self, title: str, message: str) -> bool:
+        dialog = Gtk.MessageDialog(transient_for=self.parent, modal=True,
+                                   message_type=Gtk.MessageType.QUESTION,
+                                   buttons=Gtk.ButtonsType.YES_NO, text=title)
+        dialog.format_secondary_text(message)
+        answer = dialog.run()
+        dialog.destroy()
+        return answer == Gtk.ResponseType.YES
+
+    def notify(self, title: str, message: str, error: bool = False) -> None:
+        dialog = Gtk.MessageDialog(transient_for=self.parent, modal=True,
+                                   message_type=Gtk.MessageType.ERROR if error else Gtk.MessageType.INFO,
+                                   buttons=Gtk.ButtonsType.OK, text=title)
+        dialog.format_secondary_text(message)
+        dialog.run()
+        dialog.destroy()
+
+    def choose_apk(self):
+        chooser = Gtk.FileChooserDialog(title="Select APK File", transient_for=self.parent,
+                                        action=Gtk.FileChooserAction.OPEN)
+        chooser.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Open", Gtk.ResponseType.OK)
+        apk_filter = Gtk.FileFilter()
+        apk_filter.set_name("Android packages (*.apk)")
+        apk_filter.add_pattern("*.apk")
+        chooser.add_filter(apk_filter)
+        answer = chooser.run()
+        path = chooser.get_filename() if answer == Gtk.ResponseType.OK else None
+        chooser.destroy()
+        return path
+
+
+def default_inspect_apk(path: str):
+    """Return (compatible, message) for an APK, as the Qt page shows it."""
+    from bright_android.core import apk_validator
+    compat = apk_validator.is_compatible_x86_64(path)
+    info = apk_validator.get_app_info(path)
+    message = (f"File: {Path(path).name}\n"
+               f"Size: {info['size_bytes'] // (1024 * 1024)} MB\n"
+               f"Architectures: {', '.join(compat['architectures'])}\n\n"
+               f"{compat['reason']}")
+    return compat["compatible"], message
+
+
+def default_running() -> bool:
+    from bright_android.core import waydroid_manager
+    return bool(waydroid_manager.is_running())
+
+
+def default_list_apps():
+    """Return (running, apps) for the Applications page."""
+    from bright_android.core import waydroid_manager
+    if not waydroid_manager.is_running():
+        return False, []
+    return True, waydroid_manager.list_apps()
+
+
+class ApplicationsPage(Gtk.Box if GTK_AVAILABLE else object):
+    """Install, launch, list and uninstall Android apps (port of ApplicationsPage)."""
+
+    def __init__(self, client, list_fn: Callable = default_list_apps,
+                 ui=None, inspect_apk: Callable = default_inspect_apk,
+                 runner: Callable = run_in_background,
+                 running_fn: Callable = default_running):
+        if not GTK_AVAILABLE:
+            raise RuntimeError("GTK3 is not available")
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        self.set_border_width(24)
+        self.client = client
+        self.list_fn = list_fn
+        self.running_fn = running_fn
+        self.ui = ui or Ui()
+        self.inspect_apk = inspect_apk
+        self.runner = runner
+        self._busy = False
+
+        title = Gtk.Label(label="Android Applications", xalign=0)
+        self.pack_start(title, False, False, 0)
+
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.install_btn = Gtk.Button(label="Install APK...")
+        self.refresh_btn = Gtk.Button(label="Refresh")
+        self.install_btn.connect("clicked", lambda *_: self.install_apk())
+        self.refresh_btn.connect("clicked", lambda *_: self.refresh_apps())
+        row.pack_start(self.install_btn, False, False, 0)
+        row.pack_start(self.refresh_btn, False, False, 0)
+        self.pack_start(row, False, False, 0)
+
+        note = Gtk.Label(
+            label=("Bright Android runs on x86_64. Applications with only ARM native code "
+                   "will not run without additional translation libraries. Pure Java/Kotlin "
+                   "apps work universally."),
+            xalign=0, wrap=True)
+        self.pack_start(note, False, False, 0)
+
+        self.progress_label = Gtk.Label(label="", xalign=0)
+        self.pack_start(self.progress_label, False, False, 0)
+
+        self.apps_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.pack_start(self.apps_box, True, True, 0)
+        self._set_message("Loading applications...")
+
+    # --- list ---------------------------------------------------------
+
+    def _set_message(self, text: str) -> None:
+        self._clear_rows()
+        self.apps_box.pack_start(Gtk.Label(label=text, xalign=0, wrap=True), False, False, 0)
+        self.apps_box.show_all()
+
+    def _clear_rows(self) -> None:
+        for child in self.apps_box.get_children():
+            self.apps_box.remove(child)
+
+    def refresh_apps(self) -> None:
+        result: dict = {}
+
+        def load(progress_cb=None):
+            result["data"] = self.list_fn()
+
+        def done(success: bool, error: str) -> None:
+            if not success:
+                self._set_message(f"Error: {error}")
+                return
+            running, apps = result.get("data", (False, []))
+            self.apply_app_list(running, apps)
+
+        self.runner(load, done)
+
+    def apply_app_list(self, running: bool, apps: list) -> None:
+        if not running:
+            self._set_message("Start Android to view installed applications.\n"
+                              "Go to Android Home and press Start Android.")
+            return
+        if not apps:
+            self._set_message("No Android applications installed.\n"
+                              "Use 'Install APK...' to add applications.")
+            return
+        self._clear_rows()
+        for app in apps:
+            self.apps_box.pack_start(self._app_row(app), False, False, 0)
+        self.apps_box.show_all()
+
+    def _app_row(self, app: dict) -> "Gtk.Box":
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        name = Gtk.Label(label=app["name"], xalign=0)
+        package = Gtk.Label(label=app["package"], xalign=0)
+        launch = Gtk.Button(label="Launch")
+        uninstall = Gtk.Button(label="Uninstall")
+        launch.connect("clicked", lambda *_: self.launch_app(app["package"]))
+        uninstall.connect("clicked", lambda *_: self.uninstall_app(app["package"], app["name"]))
+        row.pack_start(name, True, True, 0)
+        row.pack_start(package, True, True, 0)
+        row.pack_start(launch, False, False, 0)
+        row.pack_start(uninstall, False, False, 0)
+        return row
+
+    # --- install ------------------------------------------------------
+
+    def _set_busy(self, busy: bool, text: str = "") -> None:
+        self._busy = busy
+        self.install_btn.set_sensitive(not busy)
+        self.refresh_btn.set_sensitive(not busy)
+        self.progress_label.set_text(text)
+
+    def install_apk(self) -> None:
+        if self._busy:
+            return
+        path = self.ui.choose_apk()
+        if not path:
+            return
+        compatible, message = self.inspect_apk(path)
+        if compatible:
+            if not self.ui.confirm("Install APK", message + "\n\nInstall this application?"):
+                return
+        else:
+            if not self.ui.confirm("APK Compatibility Warning",
+                                   message + "\n\nThis APK may not work on x86_64 Android. Install anyway?"):
+                return
+
+        if not self.running_fn():
+            if not self.ui.confirm("Start Android",
+                                   "Android runtime needs to be started before installing apps.\n"
+                                   "Start it now?"):
+                return
+            self._set_busy(True, "Starting Android...")
+            self.runner(lambda progress_cb=None: self.client.start_runtime(progress_cb=progress_cb),
+                        lambda ok, err: self._after_start(ok, err, path))
+            return
+        self._do_install(path)
+
+    def _after_start(self, ok: bool, err: str, path: str) -> None:
+        if not ok:
+            self._set_busy(False)
+            self.ui.notify("Start Failed", f"Could not start Android: {err}", error=True)
+            return
+        self._do_install(path)
+
+    def _do_install(self, path: str) -> None:
+        name = Path(path).name
+        self._set_busy(True, f"Installing {name}...")
+        self.runner(lambda progress_cb=None: self.client.install_apk(path, progress_cb=progress_cb),
+                    lambda ok, err: self._on_install_done(ok, err))
+
+    def _on_install_done(self, success: bool, error: str) -> None:
+        self._set_busy(False)
+        if success:
+            self.ui.notify("Success", "Application installed successfully.")
+        else:
+            self.ui.notify("Installation Failed", error, error=True)
+        self.refresh_apps()
+
+    # --- launch and uninstall -----------------------------------------
+
+    def launch_app(self, package: str) -> None:
+        try:
+            self.client.launch_app(package)
+        except Exception as exc:
+            self.ui.notify("Launch Failed", str(exc), error=True)
+
+    def uninstall_app(self, package: str, name: str) -> None:
+        if not self.ui.confirm("Uninstall Application",
+                               f"Are you sure you want to uninstall '{name}' ({package})?"):
+            return
+        try:
+            self.client.uninstall_app(package)
+            self.ui.notify("Uninstalled", f"{name} has been uninstalled.")
+        except Exception as exc:
+            self.ui.notify("Uninstall Failed", str(exc), error=True)
+        self.refresh_apps()
+
+
 class PlaceholderPage(Gtk.Box if GTK_AVAILABLE else object):
     """Stands in for a page not yet ported from the Qt app."""
 
@@ -176,7 +412,10 @@ class BrightAndroidWindow(Gtk.Window if GTK_AVAILABLE else object):
     PAGES = ("Home", "Applications", "Settings", "Compatibility")
 
     def __init__(self, client, status_fn: Callable[[], dict],
-                 runner: Callable = run_in_background):
+                 runner: Callable = run_in_background, ui=None,
+                 list_fn: Callable = default_list_apps,
+                 running_fn: Callable = default_running,
+                 inspect_apk: Callable = default_inspect_apk):
         if not GTK_AVAILABLE:
             raise RuntimeError("GTK3 is not available")
         super().__init__(title=APP_NAME)
@@ -186,12 +425,17 @@ class BrightAndroidWindow(Gtk.Window if GTK_AVAILABLE else object):
 
         self.home = HomePage(client, status_fn, runner=runner)
         self.notebook.append_page(self.home, Gtk.Label(label="Home"))
-        for title in self.PAGES[1:]:
+        self.apps = ApplicationsPage(client, list_fn=list_fn, ui=ui or Ui(self),
+                                     inspect_apk=inspect_apk, runner=runner,
+                                     running_fn=running_fn)
+        self.notebook.append_page(self.apps, Gtk.Label(label="Applications"))
+        for title in self.PAGES[2:]:
             self.notebook.append_page(PlaceholderPage(title), Gtk.Label(label=title))
 
         self.connect("destroy", Gtk.main_quit)
         self.show_all()
         self.home.refresh_status()
+        self.apps.refresh_apps()
 
 
 def default_status() -> dict:
