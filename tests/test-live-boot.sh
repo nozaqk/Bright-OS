@@ -57,6 +57,15 @@ else
     fail "grub.cfg does not search for the live medium; entries fail with 'file /live/vmlinuz not found' on USB"
 fi
 
+# live-build names the kernel/initrd with versions (vmlinuz-<version>). The
+# grub.cfg paths must be rewritten to those names by a binary hook.
+HOOK="config/hooks/live/20-live-grub-paths.hook.binary"
+if [ -f "$HOOK" ] && grep -q 'sed -i -E' "$HOOK" && grep -q 'initrd\.img' "$HOOK" && grep -q 'grub.cfg' "$HOOK"; then
+    pass "binary hook rewrites grub.cfg paths to the versioned kernel and initrd"
+else
+    fail "no binary hook rewrites grub.cfg to the versioned kernel/initrd names"
+fi
+
 # Must have linux/initrd lines
 if grep -q "linux /live/vmlinuz" "$GRUB_CFG" && grep -q "initrd /live/initrd" "$GRUB_CFG"; then
     pass "GRUB entries reference /live/vmlinuz and /live/initrd.img"
