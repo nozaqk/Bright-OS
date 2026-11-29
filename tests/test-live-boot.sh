@@ -57,13 +57,13 @@ else
     fail "grub.cfg does not search for the live medium; entries fail with 'file /live/vmlinuz not found' on USB"
 fi
 
-# live-build names the kernel/initrd with versions; grub.cfg needs stable names.
-# A binary hook must rename them to vmlinuz and initrd.img before the ISO is written.
-HOOK="config/hooks/live/20-live-stable-names.hook.binary"
-if [ -f "$HOOK" ] && grep -q 'mv -f "$kernel" "$LIVE/vmlinuz"' "$HOOK" && grep -q 'mv -f "$initrd" "$LIVE/initrd.img"' "$HOOK"; then
-    pass "binary hook renames the live kernel and initrd to vmlinuz / initrd.img"
+# live-build names the kernel/initrd with versions (vmlinuz-<version>). The
+# grub.cfg paths must be rewritten to those names by a binary hook.
+HOOK="config/hooks/live/20-live-grub-paths.hook.binary"
+if [ -f "$HOOK" ] && grep -q 'sed -i -E' "$HOOK" && grep -q 'initrd\.img' "$HOOK" && grep -q 'grub.cfg' "$HOOK"; then
+    pass "binary hook rewrites grub.cfg paths to the versioned kernel and initrd"
 else
-    fail "no binary hook renames the live kernel/initrd to vmlinuz / initrd.img (ISO has /LIVE/VMLINUZ_<version>)"
+    fail "no binary hook rewrites grub.cfg to the versioned kernel/initrd names"
 fi
 
 # Must have linux/initrd lines

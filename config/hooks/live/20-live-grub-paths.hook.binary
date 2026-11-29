@@ -1,0 +1,47 @@
+#!/bin/bash
+# Bright OS live-build binary hook: point grub.cfg at the real live kernel files.
+#
+# live-build names the kernel and initrd /live/vmlinuz-<version> and
+# /live/initrd.img-<version>. Bright OS keeps its own grub.cfg, which refers to
+# /live/vmlinuz and /live/initrd.img. This hook keeps the real file names and
+# rewrites those paths in the ISO's grub.cfg to the versioned names.
+#
+# (An earlier version renamed the files instead. That broke the GRUB menu that
+# live-build had already written, because the renamed files no longer matched it.)
+
+set -e
+
+LIVE=""
+for d in binary/live live; do
+    if [ -d "$d" ]; then LIVE="$d"; break; fi
+done
+GRUB_CFG=""
+for f in binary/boot/grub/grub.cfg boot/grub/grub.cfg; do
+    if [ -f "$f" ]; then GRUB_CFG="$f"; break; fi
+done
+if [ -z "$LIVE" ] || [ -z "$GRUB_CFG" ]; then
+    echo "ERROR: live/ directory or grub.cfg not found (live='$LIVE' cfg='$GRUB_CFG')" >&2
+    exit 1
+fi
+
+kernel=$(ls "$LIVE"/vmlinuz-* 2>/dev/null | head -n 1 || true)
+if [ -z "$kernel" ]; then
+    echo "ERROR: no vmlinuz-* in $LIVE" >&2
+    exit 1
+fi
+VERSION=$(basename "$kernel" | sed -e 's|^vmlinuz-||')
+if [ ! -f "$LIVE/initrd.img-$VERSION" ]; then
+    echo "ERROR: $LIVE/initrd.img-$VERSION not found" >&2
+    exit 1
+fi
+
+sed -i -E \
+    -e "s|/live/vmlinuz([[:space:]]\|\$)|/live/vmlinuz-$VERSION\1|g" \
+    -e "s|/live/initrd\.img([[:space:]]\|\$)|/live/initrd.img-$VERSION\1|g" \
+    "$GRUB_CFG"
+
+if grep -qE "/live/vmlinuz([[:space:]]|\$)|/live/initrd\.img([[:space:]]|\$)" "$GRUB_CFG"; then
+    echo "ERROR: unrewritten /live/vmlinuz or /live/initrd.img left in $GRUB_CFG" >&2
+    exit 1
+fi
+echo "Bright OS: grub.cfg now uses /live/vmlinuz-$VERSION and /live/initrd.img-$VERSION"

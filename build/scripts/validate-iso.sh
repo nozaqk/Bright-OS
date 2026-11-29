@@ -176,16 +176,41 @@ if $HAVE_ISOINFO; then
         # Use isoinfo -f (full-path listing, one per line) rather than -lR
         # (human-readable directory format) for reliable grep matching.
         if isoinfo -i "$ISO_PATH" -f 2>/dev/null > "$ISO_LISTING"; then
+            # The files that grub.cfg boots must exist under the names GRUB reads
+            # (Rock Ridge, case-sensitive). A prefix match is not enough: a
+            # versioned or renamed file passes it and still fails in GRUB.
+            RR_LISTING=$(mktemp /tmp/bright-iso-rr-XXXXXX.txt)
+            GRUB_TMP=$(mktemp /tmp/bright-iso-grub-XXXXXX.cfg)
+            isoinfo -R -i "$ISO_PATH" -f 2>/dev/null > "$RR_LISTING"
+            if command -v xorriso &>/dev/null \
+               && xorriso -osirrox on -indev "$ISO_PATH" -extract /boot/grub/grub.cfg "$GRUB_TMP" >/dev/null 2>&1 \
+               && [ -s "$GRUB_TMP" ]; then
+                MISSING=""
+                REFS=0
+                while read -r p; do
+                    REFS=$((REFS + 1))
+                    grep -qxF "$p" "$RR_LISTING" || MISSING="$MISSING $p"
+                done < <(grep -oE '/live/[^[:space:]]+' "$GRUB_TMP" | sort -u)
+                if [ "$REFS" -gt 0 ] && [ -z "$MISSING" ]; then
+                    pass "grub.cfg boots only live files that exist in the ISO (${REFS} paths)"
+                else
+                    fail "grub.cfg refers to missing live files:${MISSING:- none found in grub.cfg}"
+                fi
+            else
+                fail "could not read /boot/grub/grub.cfg from the ISO"
+            fi
+            rm -f "$RR_LISTING" "$GRUB_TMP"
+
             # ISO 9660 names are upper case (/LIVE/VMLINUZ_...), so match case-insensitively.
             # Check for kernel (vmlinuz or vmlinuz-* in /live/)
-            if grep -qiE '^/live/vmlinuz\.?(;1)?$' "$ISO_LISTING"; then
+            if grep -qiE '^/live/vmlinuz' "$ISO_LISTING"; then
                 pass "Kernel (live/vmlinuz) found"
             else
                 fail "Kernel (live/vmlinuz) not found in ISO"
             fi
 
             # Check for initrd (initrd.img or initrd.img-* in /live/)
-            if grep -qiE '^/live/initrd\.img\.?(;1)?$' "$ISO_LISTING"; then
+            if grep -qiE '^/live/initrd' "$ISO_LISTING"; then
                 pass "Initrd (live/initrd*) found"
             else
                 fail "Initrd not found in ISO"
