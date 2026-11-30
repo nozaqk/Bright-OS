@@ -267,6 +267,16 @@ footer.foot-bar {
       </article>
     </div>
 
+    <article class="card" aria-label="Device">
+      <h2>Device</h2>
+      <div class="apps" style="grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));">
+        <div class="app" style="cursor:default"><span class="label">Uptime</span><strong id="d-uptime">--</strong></div>
+        <div class="app" style="cursor:default"><span class="label">Temperature</span><strong id="d-temp">--</strong></div>
+        <div class="app" style="cursor:default"><span class="label">Processes</span><strong id="d-procs">--</strong></div>
+        <div class="app" style="cursor:default"><span class="label">Network</span><strong id="d-net">--</strong></div>
+      </div>
+    </article>
+
   </section>
 
   <aside class="card aura" aria-label="AURA AI">
@@ -391,6 +401,16 @@ footer.foot-bar {
     pill.textContent = healthy ? "Optimal" : "Attention";
     pill.style.color = healthy ? "" : "var(--warn)";
     document.getElementById("source").textContent = "Live from this device";
+    function set(id, text) { document.getElementById(id).textContent = text; }
+    set("d-uptime", data.uptime_s == null ? "Unknown" : formatUptime(data.uptime_s));
+    set("d-temp", data.temp_c == null ? "Not available" : data.temp_c + " \u00b0C");
+    set("d-procs", data.processes == null ? "Unknown" : String(data.processes));
+    set("d-net", data.network == null ? "Not available"
+      : "\u2193 " + data.network.rx_kbps + " / \u2191 " + data.network.tx_kbps + " KB/s");
+  }
+  function formatUptime(total) {
+    var d = Math.floor(total / 86400), h = Math.floor(total % 86400 / 3600), m = Math.floor(total % 3600 / 60);
+    return (d ? d + "d " : "") + h + "h " + m + "m";
   }
   function poll() {
     fetch(STATUS_URL + "?t=" + Date.now(), { cache: "no-store" })

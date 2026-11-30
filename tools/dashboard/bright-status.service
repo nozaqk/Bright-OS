@@ -1,0 +1,17 @@
+[Unit]
+Description=Bright OS device status for the dashboard
+After=local-fs.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /opt/bright-dashboard/status.py /opt/bright-dashboard/status.json
+Restart=on-failure
+RestartSec=5
+# Read-only system data only: no network, no privileges.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/bright-dashboard
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
