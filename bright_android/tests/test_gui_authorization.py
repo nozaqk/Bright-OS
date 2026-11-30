@@ -156,7 +156,7 @@ class GuiCopyTests(unittest.TestCase):
     """The packaged GUI copy must match the source."""
 
     def test_packaged_gui_matches_source(self):
-        packaged = PROJECT_ROOT / "config/includes.chroot/usr/lib/bright-android/bright-android-gui.py"
+        packaged = PROJECT_ROOT / "config/includes.chroot/usr/lib/bright_android/bright-android-gui.py"
         self.assertEqual(packaged.read_bytes(), GUI_PATH.read_bytes())
 
 

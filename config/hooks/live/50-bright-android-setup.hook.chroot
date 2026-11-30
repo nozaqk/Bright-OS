@@ -16,7 +16,7 @@ _log() {
 
 _log "I: Installing Bright Android subsystem..."
 
-BA_DIR="/usr/lib/bright-android"
+BA_DIR="/usr/lib/bright_android"
 BA_BIN="/usr/bin/bright-android"
 BA_USER_SERVICE="/usr/lib/systemd/user/bright-android.service"
 

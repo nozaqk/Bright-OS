@@ -12,7 +12,7 @@ bright_android/core/cli.py), so they use the same authorization as the GUI.
 """
 import sys
 
-# Library path: bright_android Python package lives under /usr/lib/
+# Library path: the bright_android package is installed as /usr/lib/bright_android/
 sys.path.insert(0, "/usr/lib")
 
 
