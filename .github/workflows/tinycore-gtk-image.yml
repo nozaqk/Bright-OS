@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mem: ['1024', '768']
+        mem: ['1024', '768', '512', '384', '256']
     env:
       DEBIAN_FRONTEND: noninteractive
       TCZ: https://tinycorelinux.mirrorservice.org/17.x/x86_64/tcz
