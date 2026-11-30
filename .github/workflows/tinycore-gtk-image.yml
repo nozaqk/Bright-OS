@@ -1,0 +1,73 @@
+name: Tiny Core GTK image boot test
+
+on:
+  push:
+    branches: [feat/tinycore-gtk-image]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: GTK image at ${{ matrix.mem }} MB
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        mem: ['1024', '768', '512', '384', '256']
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      TCZ: https://tinycorelinux.mirrorservice.org/17.x/x86_64/tcz
+      CORE_ISO_URL: https://tinycorelinux.mirrorservice.org/17.x/x86_64/release/CorePure64-17.1.iso
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            xorriso cpio gzip qemu-system-x86 squashfs-tools
+
+      - name: Download the Tiny Core ISO
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/tc"
+          curl -fL --retry 3 --connect-timeout 20 -o "$RUNNER_TEMP/tc/core.iso" "$CORE_ISO_URL"
+          sha256sum "$RUNNER_TEMP/tc/core.iso"
+
+      - name: Stage the overlay with extensions and the app
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/tinycore/stage.sh "$PWD" "$RUNNER_TEMP/stage" "$TCZ" > "$RUNNER_TEMP/stage-path.txt"
+          du -sh "$RUNNER_TEMP/stage"
+
+      - name: Remaster with the staged overlay
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/tinycore/remaster.sh "$RUNNER_TEMP/tc/core.iso" \
+            "$RUNNER_TEMP/tc/bright-gtk.iso" "$RUNNER_TEMP/stage"
+
+      - name: "Boot test: self-test must import Python, GTK, D-Bus and the app"
+        shell: bash
+        env:
+          MEM: ${{ matrix.mem }}
+          BOOT_MARKER: BRIGHT_SELFTEST_OK
+          BOOT_FAIL_MARKER: BRIGHT_SELFTEST_FAIL
+        run: |
+          set -euo pipefail
+          bash tools/tinycore/boot-test.sh "$RUNNER_TEMP/tc/bright-gtk.iso" "$MEM" 900
+
+      - name: Upload the image
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bright-tinycore-gtk-${{ matrix.mem }}mb
+          path: ${{ runner.temp }}/tc/bright-gtk.iso
+          if-no-files-found: ignore
+          retention-days: 7
