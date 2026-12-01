@@ -1622,8 +1622,8 @@ Until separately approved, do not:
 
 | Item | Current status |
 |---|---|
-| Repository | Existing GitHub repository reset to an empty tracked tree before this README. |
-| Root README | This document is the initial project specification. |
+| Repository | Current `main` branch contains only `README.md`; all tracked logo and image assets have been removed. |
+| Root README | This document is the complete current Bright OS product and engineering specification. |
 | Bright Boot | Not implemented. |
 | Bright Kernel | Not implemented. |
 | HAL and drivers | Not implemented. |
