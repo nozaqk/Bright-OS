@@ -781,7 +781,124 @@ These are different operations with different permissions and review requirement
 
 AI may propose an application hotfix or project correction, but must not silently publish software. A Bright OS or upstream application patch must pass provenance review, tests, security checks, human approval and signing before release.
 
+
+### 11.7 Offline model selection — approved product decision
+
+**REQUIRED: Bright AI supports both automatic model recommendations and manual model selection.** The user may accept the hardware-based recommendation or choose another supported model themselves. Automatic selection must never remove the user's ability to make a different choice.
+
+#### Model strategy
+
+- **Primary model family:** Qwen is the first model family to evaluate and support for the initial offline experience.
+- **Alternative families:** Llama, Gemma, DeepSeek and other models may be added after compatibility, licence, provenance, security and performance review.
+- **Model format:** GGUF is the preferred initial distribution format for compatible local models. GGUF is a model file format, not a model family.
+- **Initial runtime candidate:** `llama.cpp` for running compatible GGUF models locally. It is a runtime, not the AI model itself.
+- Keep the model-provider and inference-runtime interfaces modular so Bright AI is not permanently locked to Qwen, GGUF or one runtime.
+
+The following Qwen sizes are **candidate tiers for benchmarking, not fixed hardware guarantees or a promise that every model variant is available in the required format**:
+
+| Candidate tier | Intended use | Initial hardware guidance |
+|---|---|---|
+| Qwen 0.8B class | Basic assistant tasks and constrained systems | Evaluate on 4 GB systems; optional and quality-limited |
+| Qwen 2B class | Everyday offline assistant | Initial candidate for 8 GB systems |
+| Qwen 4B class | Stronger general assistance and coding | Initial candidate for 16 GB systems |
+| Qwen 9B class | More demanding reasoning and coding | Evaluate on 32 GB systems and suitable GPU/CPU configurations |
+
+These are starting points only. Actual usable memory includes runtime overhead, context/KV cache, operating-system use and other applications. Model selection must be based on measured performance, memory use, licence terms and quality tests for the exact model revision and quantization. Do not hard-code the table as a compatibility guarantee.
+
+#### Automatic recommendation
+
+When the user opens Bright AI Model Manager or requests a model recommendation, Bright AI should:
+
+1. Detect available system memory, CPU architecture and instruction support, available GPU/accelerator capabilities, and current system resource pressure.
+2. Estimate model memory requirements, including runtime overhead and the selected context length.
+3. Exclude models that do not meet the minimum tested compatibility and resource-safety criteria.
+4. Recommend the strongest model that leaves a configurable memory and performance reserve for Bright OS and the user's other applications.
+5. Explain the recommendation, estimated download size, expected memory use, known limitations and whether acceleration is available.
+6. Let the user accept, inspect alternatives or choose a different model.
+7. Re-evaluate recommendations when hardware, model versions or resource conditions change; do not silently switch a user's active model during a task.
+
+If no supported model fits safely, explain that local AI is unavailable on the current configuration. Do not compromise core OS responsiveness to force a model to run.
+
+#### Manual model selection
+
+The Model Manager must let users:
+
+- Browse supported model families and model sizes.
+- Inspect model version/revision, publisher, licence, quantization, file size, estimated runtime memory, context limits and tested hardware.
+- Download, pause, resume, verify, install, activate, deactivate, update and remove models.
+- Choose a default model and switch models without losing unrelated conversations or user files.
+- Import a compatible local model file, subject to the same validation and security checks.
+- See clear warnings when selecting a model outside the recommended resource profile.
+
+Only verified model sources and approved model revisions may be presented as trusted recommendations. Model downloads must not execute code. Model metadata and configuration must be treated as untrusted input and validated.
+
+#### Resource and power controls
+
+Bright AI must provide resource-aware behaviour:
+
+- Load the local model on demand rather than at OS boot.
+- Unload it after an adjustable idle period or when memory pressure requires it, while preserving conversation state safely.
+- Provide user-selectable Balanced, Performance and Power Saver behaviour, with conservative defaults.
+- Bound CPU threads, memory use and context length according to device capability.
+- Allow the user to cancel generation and stop model loading.
+- Avoid continuous background inference and unnecessary polling.
+- Show when local inference is using CPU, GPU or another supported accelerator.
+- Never claim that quantization guarantees low power use; measure energy and performance on representative hardware.
+
+#### Offline-first guarantees
+
+- Once a model is downloaded and verified, local inference must work without internet access.
+- Local mode must not silently fall back to Cloud AI. Any cloud handoff requires explicit user consent for that request or a clearly configured policy.
+- No prompts, conversations, files or model activity are uploaded in Local/Offline mode.
+- Model downloads and updates are user-controlled; do not download multi-gigabyte models during OS installation or without consent.
+- Core Bright OS functionality remains available when no model is installed.
+
+#### Acceptance tests before release
+
+Benchmark each supported model/runtime combination on representative low-, medium- and high-resource hardware. Record model revision, quantization, runtime version, context length, peak RAM/VRAM, CPU/GPU utilization, generation speed, startup latency, idle resource use, power behaviour, task quality, and failure behaviour. Include memory-pressure tests and verify that the desktop remains responsive. A model may be advertised as recommended for a hardware tier only after these tests pass.
+
+
 ---
+
+
+### 11.8 Bright AI memory, learning and task assistance
+
+**REQUIRED PRODUCT DIRECTION: Bright AI should become a useful personal assistant that can remember user-approved information, understand ongoing work, and help organize tasks over time.** This is an assistant memory and workflow capability; it does not mean silently training or modifying the underlying model.
+
+#### Personal context and memory
+- With the user's permission, Bright AI may retain useful preferences, project context, decisions, recurring workflows and other information the user explicitly asks it to remember.
+- Memory must be transparent, user-controlled and separate from model weights. The model must not silently fine-tune itself on private conversations.
+- Provide a Memory area where users can review what Bright AI has retained, correct it, disable memory, or request deletion.
+- Support project-scoped context so information for one project is not accidentally applied to another.
+- Prefer local storage for personal memory in Offline/Local mode. Protect stored memory with the platform's approved encryption and access-control mechanisms.
+- Do not store passwords, authentication secrets, private keys or other credentials as assistant memories.
+- Do not infer or retain sensitive personal information without explicit user direction and a lawful, clearly explained purpose.
+- When memory is unavailable or disabled, Bright AI must say so accurately and must not pretend to remember.
+
+#### Tasks, reminders and ongoing work
+- Let users create, review, update, complete and remove tasks through natural language and a dedicated task interface.
+- Support due dates, priorities, task status, notes, project association and recurring schedules where the system's scheduling service supports them.
+- Remember user-approved task context and carry forward relevant unfinished work between sessions.
+- Distinguish a task suggestion from an actual scheduled reminder or completed action. Confirm scheduling or external actions only after the relevant system service reports success.
+- Ask for confirmation before destructive actions, external communications, purchases, publishing, or other consequential operations.
+- Show task history and clear status such as planned, scheduled, in progress, completed, failed or awaiting user input.
+- Work offline for locally stored tasks and reminders; explain which features require connectivity or an enabled external integration.
+
+#### Learning from the user's workflow
+- Bright AI may identify recurring patterns and suggest useful shortcuts, project organization or reminders, but must ask before saving a new lasting preference or creating an ongoing automation.
+- Keep a clear distinction between conversation context, saved personal memory, project knowledge and task records.
+- Allow users to choose which projects or information sources Bright AI can access.
+- Do not use private user data for model training or send it to a cloud provider without explicit, informed consent.
+- Cloud AI and Local AI must obey the same user permissions. Local/Offline mode must not transmit memory, tasks or prompts to a network service.
+
+#### Acceptance tests
+- Verify that approved memories persist across restarts and remain scoped to the correct user/project.
+- Verify that disabled memory is not read or written.
+- Verify that users can inspect, correct and remove stored memories and associated task data.
+- Verify that reminders trigger at the configured time and timezone, and that failures are reported honestly.
+- Verify that task changes require the right permission and that consequential actions require confirmation.
+- Verify that Local/Offline mode makes no network requests containing prompts, memories, tasks or files.
+- Verify that Bright AI never claims to have remembered, scheduled, completed or deleted something unless the underlying operation succeeded.
 
 ## 12. Security and privacy platform
 
