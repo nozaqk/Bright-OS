@@ -11,18 +11,13 @@
 
 <div align="center">
 
-## The Bright OS experience
+## The official Bright OS interface
 
-**A calm, modern desktop built around deep navy, electric blue and a consistent Bright identity.**
+**This is the approved Bright OS visual direction: the nine-screen interface reference supplied by the project owner.** It defines the boot experience, installer, first-run setup, login, desktop, application menu, system applications and quick settings. Do not substitute a Parrot OS screenshot, the older dashboard mock-up, or a different desktop concept for this design.
 
-<a href="docs/design/desktop-dashboard.svg"><img src="docs/design/desktop-dashboard.svg" alt="Bright OS desktop dashboard visual concept" width="100%"></a>
+The visual language is a deep-navy desktop, electric-blue highlights and borders, the Bright OS geometric B mark, flowing blue wave artwork, a mountain-and-lake desktop wallpaper, dark rounded application windows, a centered bottom dock and a compact system panel.
 
-*Desktop visual direction — a design reference, not a screenshot of an implemented desktop.*
-
-</div>
-
-Explore the interface concepts: [Settings](docs/design/settings.svg) · [Bright Store](docs/design/bright-store.svg) · [Bright AI](docs/design/bright-ai.svg) · [Engineering workspace](docs/design/engineering-workspace.svg). These concepts share the product's blue #3b82f6 accent, deep navy #0f172a foundation, and unified typography, icons, spacing and window language.
-
+> **Reference asset status:** the nine-screen reference is the authoritative design source. Its image file still needs to be added under `docs/design/` so GitHub can render the original artwork here. Until that binary asset is committed, the detailed screen-by-screen specification below is the repository's implementation reference. The older individual SVG concepts are supplementary only and must not override this approved direction.
 
 ---
 
@@ -1135,61 +1130,147 @@ GitHub Actions is a build and test service, not part of the Bright OS runtime. D
 
 ---
 
-## Visual design preview
+## Visual design preview — approved nine-screen interface
 
-The following SVGs are **design references**, not screenshots of a running operating system. They establish a common visual direction for future implementation. They are intentionally stored as editable vector assets in the repository so future contributors can inspect and adapt them.
+The nine-screen reference supplied by the project owner is the source of truth for the Bright OS look and interaction layout. The screens are numbered below in the same order as the reference. Treat them as design requirements for future implementation, not evidence that the operating system or its graphical applications are already implemented.
 
-### Official Bright OS logo
+### 1. Boot Screen
 
-![Bright OS official logo](branding/icons/bright-os-logo.svg)
+The boot experience presents the Bright OS geometric B logo prominently above the **Bright OS** wordmark. Use the deep-navy background with layered electric-blue flowing wave artwork and a restrained loading indicator.
 
-Use this same mark and wordmark consistently in the boot experience, installer, login, desktop, Settings, Bright Store, Bright AI and release materials. The SVG is the initial proposed logo asset and remains subject to project-owner approval.
+- Show the product identity clearly and keep the composition centered.
+- Display a concise startup status such as “Starting Bright OS…”.
+- Use smooth, restrained motion; respect reduced-motion and low-resource settings.
+- Keep boot diagnostics and failure/recovery paths available without exposing technical noise during a normal start.
+- Do not require network access, an account or Bright AI to boot.
 
-### Desktop dashboard
+### 2. Welcome & Installation
 
-![Bright OS desktop dashboard concept](docs/design/desktop-dashboard.svg)
+The installer welcome window is a centered dark panel over the blue-wave background. It introduces Bright OS and lets the user select the installation language, with a preview/artwork area and clear Back/Next navigation.
 
-The desktop concept includes the top system panel, clear workspace greeting, quick-launch tiles, system health summary, and a bottom dock. The dock and panel must remain usable with keyboard navigation and adapt to smaller displays.
+- Provide language selection and localized installer strings.
+- Keep the logo, title, short product description and window styling consistent with the reference.
+- Make navigation keyboard-accessible and show validation errors beside the relevant control.
+- Later installation stages must clearly identify the target disk and any destructive partitioning operation before changes are made.
+- The reference shows English, Deutsch, Español, Français, العربية and 中文 as examples; the final supported language list remains an implementation decision.
 
-### Settings
+### 3. Installation Progress
 
-![Bright OS Settings concept](docs/design/settings.svg)
+Use a focused installation-progress window with a large download/install symbol, progress bar, numeric percentage and a readable list of installation stages.
 
-Settings should use a stable category sidebar and a content area with consistent controls. Controls must distinguish temporary edits from saved values. Saving requires validation, permission checks, atomic persistence, and visible success/error/restart status.
+- Show real progress from the installer; never animate a fabricated percentage.
+- Identify completed, active and pending stages using both icons and text.
+- Include useful failure details and a safe retry/recovery path.
+- Do not power off or restart automatically without clear user consent.
+- Preserve logs needed for troubleshooting while avoiding secrets and personal file contents.
 
-### Bright Store
+### 4. First-Time Setup
 
-![Bright Store concept](docs/design/bright-store.svg)
+The first-run setup screen uses a dark rounded panel, short welcome text, a vertical list of setup tasks with icons and a prominent Continue action.
 
-Store listings must show application purpose, compatibility, version, publisher/provenance, permissions, download size and installation state before installation. The illustrated engineering applications are planned catalogue entries, not yet ported or installable.
+The supplied reference shows:
+- Connect to Wi-Fi.
+- Choose appearance.
+- Select edition.
+- Create your account.
 
-### Bright AI
+**Product decision to resolve:** the current product specification defines one Bright OS product and explicitly excludes separate Home, Developer and Lite editions. The “Select edition” row appears in the approved visual reference, but must not silently reintroduce those editions. Keep the row as a visible design item until the project owner decides whether it should be renamed to a setup profile or removed. No edition-specific kernel or incompatible product variant may be created without an explicit product decision.
 
-![Bright AI concept](docs/design/bright-ai.svg)
+Setup should:
+- Allow offline setup where the selected features permit it.
+- Explain which steps are optional and which are required.
+- Offer dark/light/automatic appearance choices.
+- Create a local user account securely.
+- Make network and privacy choices explicit.
 
-The AI interface separates Local AI and Cloud AI. The user chooses the provider/model and explicitly approves file sharing and proposed changes. AI is optional; core OS functionality must not depend on it.
+### 5. Login Screen
 
-### Engineering workspace
+The login screen centers the Bright OS logo and wordmark over the same blue-wave background. Show the selected account avatar/name, a password field and clearly separated Power, Accessibility and User Options controls.
 
-![Bright OS engineering workspace concept](docs/design/engineering-workspace.svg)
+- Support secure password entry and visible password-reveal control.
+- Keep accessibility available before login.
+- Provide user switching and account recovery according to the approved identity design.
+- Power actions must be explicit and distinguish shutdown, restart and sleep where supported.
+- Never expose password contents in logs, notifications or AI context.
 
-The engineering workspace groups projects, optional engineering applications and a clear design/simulate/build/test/review workflow. It must not imply that AI or the OS has certified an engineering design as safe.
+### 6. Desktop Dashboard
 
-### Additional screens to design against this visual system
+The desktop is the primary daily workspace. The reference uses a mountain-and-lake wallpaper at dusk, a small vertical set of desktop shortcuts on the left, a centered bottom dock and a compact system panel/status area.
 
-The same tokens and interaction rules must be applied to:
-- File Manager: locations, navigation, search, list/grid views, file operations, properties, permissions and storage status.
-- Login and lock screen: account identity, password entry, accessibility, recovery and session switching.
-- Application launcher and search: categories, keyboard-first search, pinned and recent applications.
-- Notifications and quick settings: readable notification history, network/audio/display controls and permission-aware actions.
-- Power menu: sleep, restart, shutdown and sign-out with clear confirmation for disruptive actions.
-- Installer and recovery: disk selection, partition summary, destructive-operation confirmation, progress, failure recovery and completion.
-- System Monitor: CPU, memory, storage, processes, services, temperatures where supported, and resource history.
-- Window management: focus, resize, move, snap, minimize, maximize, close and multi-window behaviour.
+- Preserve the calm, uncluttered wallpaper-led composition.
+- Desktop shortcuts shown in the reference include Home, Trash, Software Centre and Settings.
+- The bottom dock uses recognizable application icons, a launcher entry and clear running/pinned indicators.
+- The system panel shows date/time and system/status controls without dominating the desktop.
+- Support keyboard navigation, focus indication, window management, multiple displays and smaller resolutions.
+- Wallpaper, dock placement, icon scale and panel visibility should be configurable.
+- Do not require the AI assistant or internet connectivity for desktop operation.
 
-All visuals are conceptual design references. They do not establish that the desktop toolkit, graphics stack, controls, storage service or applications have been implemented.
+### 7. Application Menu
 
----
+The application menu opens as a dark, rounded panel with a search field, category list, application grid and power/session actions.
+
+The reference categories include Favorites, Accessories, Development, Education, Graphics, Internet, Multimedia, Office, System and Utilities. The visible application examples include Files, Firefox, Terminal, Settings, Software Centre and System Monitor.
+
+- Search should filter installed applications quickly and support keyboard-first navigation.
+- Categories and favorites must be data-driven from installed application metadata.
+- Show only applications that are actually installed and available.
+- Provide Lock, Restart and Shut Down actions with clear confirmation where appropriate.
+- Do not show placeholder applications as installed software.
+
+### 8. System Applications — Settings
+
+The reference shows a standard Bright OS application window with a title bar, window controls, left navigation and a focused content area. The Appearance page includes Dark, Light and Auto theme choices, wallpaper previews, accent-colour options and an Animations toggle.
+
+- Reuse the same window frame, title bar, iconography, spacing and controls across native applications.
+- Settings categories shown in the reference include Appearance, Network, Bluetooth, Sound, Power and About.
+- Appearance controls must include dark/light/automatic theme selection and configurable wallpaper.
+- Accent colours should preserve accessible contrast and keep Bright blue as the default brand accent.
+- Reduced-motion and animation controls must affect actual system behaviour.
+- A setting must clearly distinguish unsaved changes, saved state, errors and restart-required state.
+- Validate and authorize settings changes before atomically persisting them.
+
+### 9. Quick Settings & System Menu
+
+The reference separates quick hardware controls from the user/session menu. The quick-settings surface contains Wi-Fi, Bluetooth and sound controls, brightness and volume sliders, Night Light and a Settings shortcut. The adjacent user menu shows the account identity and session/system actions.
+
+- Show truthful connection and device states; do not imply that a disconnected device is active.
+- Provide permission-aware Wi-Fi and Bluetooth controls.
+- Brightness and volume sliders must reflect real device capabilities and current values.
+- Night Light must expose its enabled state and scheduling/configuration where supported.
+- The user menu includes Settings, Lock, Switch User, Log Out and Shut Down.
+- Keep destructive or session-ending actions visually distinct and require confirmation when appropriate.
+- The clock and status indicators must remain consistent with the desktop panel.
+
+### Shared interface rules
+
+Every screen and native application must follow the same design language:
+
+| Element | Bright OS direction |
+|---|---|
+| Primary background | Deep navy `#0f172a` and darker layered surfaces |
+| Primary accent | Electric blue `#3b82f6`, with brighter blue highlights for active states |
+| Logo | The Bright OS geometric B mark and Bright OS wordmark |
+| Artwork | Flowing blue wave motif for boot, installer and login; mountain/lake wallpaper for desktop |
+| Windows | Dark rounded panels, subtle borders, consistent title bars and clear window controls |
+| Navigation | Clear left-side categories where appropriate; centered dock for frequent applications |
+| Icons | Consistent modern icon family with readable silhouettes |
+| Typography | Clear hierarchy, strong contrast and readable sizing |
+| Interaction | Visible hover, focus, active, disabled, loading, success and error states |
+| Accessibility | Keyboard support, visible focus, scalable UI, screen-reader semantics and reduced motion |
+
+### Repository design assets
+
+The repository currently contains these earlier supplementary SVG concepts:
+
+- `docs/design/desktop-dashboard.svg`
+- `docs/design/settings.svg`
+- `docs/design/bright-store.svg`
+- `docs/design/bright-ai.svg`
+- `docs/design/engineering-workspace.svg`
+
+They may help communicate individual product areas, but they are not substitutes for the owner's nine-screen reference. The nine-screen image must be added as a repository asset and embedded above this section once its binary file is available. Do not claim that any of these concepts is a screenshot of a running Bright OS desktop.
+
+The approved visual direction must also guide File Manager, Bright Store, Bright AI, Engineering Workspace, System Monitor, notifications, window management, recovery and all future native applications. These additional screens should extend the same design system rather than introduce a competing theme.
 
 ## 15. Branding and visual identity
 
