@@ -9,6 +9,21 @@
 [![Target](https://img.shields.io/badge/target-x86__64-3b82f6)](#hardware-targets)
 [![License](https://img.shields.io/badge/license-to%20be%20decided-lightgrey)](#licensing-and-third-party-software)
 
+<div align="center">
+
+## The Bright OS experience
+
+**A calm, modern desktop built around deep navy, electric blue and a consistent Bright identity.**
+
+<a href="docs/design/desktop-dashboard.svg"><img src="docs/design/desktop-dashboard.svg" alt="Bright OS desktop dashboard visual concept" width="100%"></a>
+
+*Desktop visual direction — a design reference, not a screenshot of an implemented desktop.*
+
+</div>
+
+Explore the interface concepts: [Settings](docs/design/settings.svg) · [Bright Store](docs/design/bright-store.svg) · [Bright AI](docs/design/bright-ai.svg) · [Engineering workspace](docs/design/engineering-workspace.svg). These concepts share the product's blue #3b82f6 accent, deep navy #0f172a foundation, and unified typography, icons, spacing and window language.
+
+
 ---
 
 ## Read this first — instructions for every future contributor and AI agent
