@@ -4,20 +4,11 @@
 
 **Bright OS Alpha 0.1 — Master Product, System Architecture, Interface and Implementation Specification**
 
-[![Project status](https://img.shields.io/badge/status-specification%20only-blue)](#project-status)
-[![Architecture](https://img.shields.io/badge/architecture-independent%20OS-0f172a)](#non-negotiable-independence)
-[![Target](https://img.shields.io/badge/target-x86__64-3b82f6)](#hardware-targets)
-[![License](https://img.shields.io/badge/license-to%20be%20decided-lightgrey)](#licensing-and-third-party-software)
+This README is the complete, text-only product specification and development handoff for Bright OS. It defines the product vision, independent operating-system architecture, hardware targets, desktop experience, applications, data and storage model, Bright AI, engineering software, security, installation, updates, testing and roadmap.
 
-<div align="center">
+**Repository content policy:** this repository must not contain logo files, image files, wallpapers, screenshots, SVG artwork or other image assets. Bright OS identity and interface requirements are documented in words and design tokens in this README. Do not add image assets unless the project owner explicitly changes this rule.
 
-## The official Bright OS interface
-
-**This is the approved Bright OS visual direction: the nine-screen interface reference supplied by the project owner.** It defines the boot experience, installer, first-run setup, login, desktop, application menu, system applications and quick settings. Do not substitute a Parrot OS screenshot, the older dashboard mock-up, or a different desktop concept for this design.
-
-The visual language is a deep-navy desktop, electric-blue highlights and borders, the Bright OS geometric B mark, flowing blue wave artwork, a mountain-and-lake desktop wallpaper, dark rounded application windows, a centered bottom dock and a compact system panel.
-
-> **Reference asset status:** the nine-screen reference is the authoritative design source. Its image file still needs to be added under `docs/design/` so GitHub can render the original artwork here. Until that binary asset is committed, the detailed screen-by-screen specification below is the repository's implementation reference. The older individual SVG concepts are supplementary only and must not override this approved direction.
+**Project status:** specification and planning. Implementation status must be reported honestly; a written requirement or design description is not proof that a feature exists.
 
 ---
 
@@ -25,7 +16,7 @@ The visual language is a deep-navy desktop, electric-blue highlights and borders
 
 This README is the authoritative starting point for Bright OS. It is deliberately self-contained so a developer, another AI model, or an automated coding agent can understand the product without access to earlier conversations.
 
-**The current task is documentation and planning only. No operating-system implementation is being started by this document.** The repository was reset and this README is the new project specification. Do not claim that a kernel, bootloader, desktop, installer, package manager, driver, application, logo asset, or bootable ISO exists until it has actually been implemented and tested.
+**The current task is documentation and planning only. No operating-system implementation is being started by this document.** This README is the authoritative project specification. Do not claim that a kernel, bootloader, desktop, installer, package manager, driver, application, bootable ISO exists until it has actually been implemented and tested.
 
 Before writing implementation code:
 
@@ -712,6 +703,19 @@ AI-generated circuit designs and simulation results are not guarantees of safety
 
 ---
 
+
+### 10.5 Engineering software integration principles
+
+The six initial catalogue applications are existing upstream projects, not software Bright OS intends to recreate. Bright OS owns the integration, packaging, verification and update experience, not the upstream application's entire development roadmap.
+
+- KiCad, FreeCAD, QElectroTech, GNU Octave, Arduino CLI and ngspice must be evaluated individually for native compatibility.
+- Track upstream stable releases and security advisories.
+- Build or adapt approved versions for Bright OS; never assume a Linux binary can run natively on Bright OS.
+- Validate licences, dependencies, file formats, device access, project portability and security boundaries.
+- Bright Store must show the verified Bright OS package version separately from the upstream version.
+- Bright AI may assist with project workflows and propose fixes, but it cannot silently alter upstream source, approve its own patches or publish packages.
+- A new catalogue entry can be added through the same review and validation pipeline without changing the core OS architecture.
+
 ## 11. Bright AI platform
 
 Bright AI is one integrated user-facing AI experience with two main operating modes: **Local AI** and **Cloud AI**. The user can also work manually without AI.
@@ -1076,6 +1080,19 @@ Recovery must protect user data where possible and explain any operation that ma
 
 ---
 
+
+### 11.10 Bright AI model lifecycle and user control
+
+Bright AI must keep model files, runtime processes, conversations, approved memory, project context and task records as separate data types.
+
+- Model files are downloaded only after user approval, verified before activation, and removable independently of conversations and task records.
+- The active model, runtime version, quantization, context limit and resource mode must be visible to the user.
+- Model updates must not silently replace a user's selected model or change its behaviour without notice.
+- Bright AI must never claim that it is learning by changing model weights when it is only updating approved memory or project context.
+- Local AI must be able to run with networking disabled after all required model files are installed.
+- AI integrations with system services must use permission-scoped, typed operations; an AI suggestion is not an executed system action.
+- Manual Mode disables AI assistance while preserving non-AI services. AI Fully Disabled additionally stops AI-specific processes and prevents automatic restart until the user opts in again.
+
 ## 14. Updates, repositories and releases
 
 Bright Update manages OS and installed software updates. Bright OS must have a verifiable software supply chain.
@@ -1130,13 +1147,13 @@ GitHub Actions is a build and test service, not part of the Bright OS runtime. D
 
 ---
 
-## Visual design preview — approved nine-screen interface
+## Interface and interaction specification
 
-The nine-screen reference supplied by the project owner is the source of truth for the Bright OS look and interaction layout. The screens are numbered below in the same order as the reference. Treat them as design requirements for future implementation, not evidence that the operating system or its graphical applications are already implemented.
+This section defines the intended Bright OS interface in text so that implementation teams have a consistent product contract. These descriptions are requirements for future implementation, not evidence that the operating system or its graphical applications already exist.
 
 ### 1. Boot Screen
 
-The boot experience presents the Bright OS geometric B logo prominently above the **Bright OS** wordmark. Use the deep-navy background with layered electric-blue flowing wave artwork and a restrained loading indicator.
+The boot experience presents the **Bright OS** product name prominently using text-based branding. Use the deep-navy background with layered electric-blue flowing wave artwork and a restrained loading indicator.
 
 - Show the product identity clearly and keep the composition centered.
 - Display a concise startup status such as “Starting Bright OS…”.
@@ -1146,7 +1163,7 @@ The boot experience presents the Bright OS geometric B logo prominently above th
 
 ### 2. Welcome & Installation
 
-The installer welcome window is a centered dark panel over the blue-wave background. It introduces Bright OS and lets the user select the installation language, with a preview/artwork area and clear Back/Next navigation.
+The installer welcome window is a centered dark panel. It introduces Bright OS and lets the user select the installation language, with a clear content area and Back/Next navigation.
 
 - Provide language selection and localized installer strings.
 - Keep the logo, title, short product description and window styling consistent with the reference.
@@ -1185,7 +1202,7 @@ Setup should:
 
 ### 5. Login Screen
 
-The login screen centers the Bright OS logo and wordmark over the same blue-wave background. Show the selected account avatar/name, a password field and clearly separated Power, Accessibility and User Options controls.
+The login screen centers the **Bright OS** product name on a dark, uncluttered background. Show the selected account avatar/name, a password field and clearly separated Power, Accessibility and User Options controls.
 
 - Support secure password entry and visible password-reveal control.
 - Keep accessibility available before login.
@@ -1195,7 +1212,7 @@ The login screen centers the Bright OS logo and wordmark over the same blue-wave
 
 ### 6. Desktop Dashboard
 
-The desktop is the primary daily workspace. The reference uses a mountain-and-lake wallpaper at dusk, a small vertical set of desktop shortcuts on the left, a centered bottom dock and a compact system panel/status area.
+The desktop is the primary daily workspace. The desktop uses a calm, low-distraction background, a small vertical set of desktop shortcuts on the left, a centered bottom dock and a compact system panel/status area.
 
 - Preserve the calm, uncluttered wallpaper-led composition.
 - Desktop shortcuts shown in the reference include Home, Trash, Software Centre and Settings.
@@ -1219,7 +1236,7 @@ The reference categories include Favorites, Accessories, Development, Education,
 
 ### 8. System Applications — Settings
 
-The reference shows a standard Bright OS application window with a title bar, window controls, left navigation and a focused content area. The Appearance page includes Dark, Light and Auto theme choices, wallpaper previews, accent-colour options and an Animations toggle.
+Bright OS applications use a standard window with a title bar, window controls, left navigation where appropriate and a focused content area. The Appearance page includes Dark, Light and Auto theme choices, background options, accent-colour options and an Animations toggle.
 
 - Reuse the same window frame, title bar, iconography, spacing and controls across native applications.
 - Settings categories shown in the reference include Appearance, Network, Bluetooth, Sound, Power and About.
@@ -1249,8 +1266,8 @@ Every screen and native application must follow the same design language:
 |---|---|
 | Primary background | Deep navy `#0f172a` and darker layered surfaces |
 | Primary accent | Electric blue `#3b82f6`, with brighter blue highlights for active states |
-| Logo | The Bright OS geometric B mark and Bright OS wordmark |
-| Artwork | Flowing blue wave motif for boot, installer and login; mountain/lake wallpaper for desktop |
+| Product identity | Bright OS name and tagline, presented as text |
+| Background treatment | Deep-navy surfaces and restrained electric-blue accents; no bundled artwork or wallpaper images |
 | Windows | Dark rounded panels, subtle borders, consistent title bars and clear window controls |
 | Navigation | Clear left-side categories where appropriate; centered dock for frequent applications |
 | Icons | Consistent modern icon family with readable silhouettes |
@@ -1260,31 +1277,21 @@ Every screen and native application must follow the same design language:
 
 ### Repository design assets
 
-The repository currently contains these earlier supplementary SVG concepts:
-
-- `docs/design/desktop-dashboard.svg`
-- `docs/design/settings.svg`
-- `docs/design/bright-store.svg`
-- `docs/design/bright-ai.svg`
-- `docs/design/engineering-workspace.svg`
-
-They may help communicate individual product areas, but they are not substitutes for the owner's nine-screen reference. The nine-screen image must be added as a repository asset and embedded above this section once its binary file is available. Do not claim that any of these concepts is a screenshot of a running Bright OS desktop.
-
-The approved visual direction must also guide File Manager, Bright Store, Bright AI, Engineering Workspace, System Monitor, notifications, window management, recovery and all future native applications. These additional screens should extend the same design system rather than introduce a competing theme.
+The repository must remain free of image assets. Do not add dashboard mock-ups, screenshots, SVG concepts, wallpapers, logo files or other image files. Interface behaviour, layout, colours, typography, spacing and interaction rules must be documented in text and implemented in native Bright OS components. The same design system applies to File Manager, Bright Store, Bright AI, Engineering Workspace, System Monitor, notifications, window management, recovery and all future native applications.
 
 ## 15. Branding and visual identity
 
-### 15.1 Brand assets
+### 15.1 Text-only brand specification
 
-The initial proposed logo SVG is now present at `branding/icons/bright-os-logo.svg`. The visual reference assets are in `docs/design/`. These are editable SVG design references, not implemented application screens; the logo remains subject to project-owner approval.
+No logo or image asset is stored in this repository. The product identity is represented by the Bright OS name, the tagline **Born in Africa. Built for the World.**, and the documented colour and interface rules. Keep this repository free of image files, including SVG logos, raster logos, screenshots, wallpapers and promotional artwork.
 
-### 15.2 Logo design specification
+### 15.2 Brand mark requirements (text-only specification)
 
-The Bright OS logo should be a clean, distinctive, geometric symbol paired with the words **Bright OS**. It should communicate clarity, forward movement, engineering, confidence and a bright future. The mark must remain recognizable at small sizes and work in monochrome as well as colour.
+If a Bright OS mark is designed in a future, separately approved branding task, its design should be a clean, distinctive, geometric symbol paired with the words **Bright OS**. This is a written requirement only; do not add a logo file or image to this repository. It should communicate clarity, forward movement, engineering, confidence and a bright future. The mark must remain recognizable at small sizes and work in monochrome as well as colour.
 
 Use the brand blue `#3b82f6` as the primary accent and dark base `#0f172a` for dark-surface use. Provide suitable light-surface, dark-surface, monochrome and small-icon variants. Keep shapes simple and scalable.
 
-Do not invent a different brand name or use a third-party logo. The official vector asset, once created and approved, should be the single source for boot branding, installer, desktop, login, Settings, Bright Store, documentation and release artwork.
+Do not invent a different brand name or use a third-party logo. Until the owner explicitly changes the repository's text-only asset policy, use the Bright OS product name and text-based branding only; do not create or commit logo artwork.
 
 ### 15.3 Brand consistency
 
@@ -1456,7 +1463,7 @@ This is a proposed organization only. It is not present yet and should be introd
 - `ai/` — Bright AI platform and integrations.
 - `installer/` — installation and recovery.
 - `security/` — security services and interfaces.
-- `branding/` — logo, icons, themes and wallpapers.
+- `branding/` — text-only brand tokens and configuration; no images.
 - `docs/` — architecture decisions, interface contracts and developer guides.
 - `tests/` — test suites and test assets.
 - `.github/workflows/` — CI and release workflows.
@@ -1629,11 +1636,11 @@ Until separately approved, do not:
 | Engineering application ports | Not implemented. |
 | Security platform | Not implemented. |
 | Installer and recovery | Not implemented. |
-| Bright OS logo SVG | Initial proposed vector asset added; pending owner approval. |\n| Desktop and application design references | SVG concepts added under `docs/design/`; not implemented UI. |
+| Logo/image assets | None; image assets are intentionally excluded from the repository. |
 | Bootable ISO | Not built from this clean baseline. |
 | Hardware compatibility | Not yet established from this clean baseline. |
 
-The repository's historical Git commits may still exist, but they are not the specification for the new independent Bright OS direction. This README is the current product brief. If historical material is consulted, reject any conflict with the requirements in this document unless the project owner explicitly changes the direction.
+The repository's historical Git commits may still exist, but they are not the specification for the current independent Bright OS direction. This README is the current product brief. If historical material is consulted, reject any conflict with the requirements in this document unless the project owner explicitly changes the direction.
 
 ---
 
