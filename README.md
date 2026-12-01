@@ -962,15 +962,67 @@ GitHub Actions is a build and test service, not part of the Bright OS runtime. D
 
 ---
 
+## Visual design preview
+
+The following SVGs are **design references**, not screenshots of a running operating system. They establish a common visual direction for future implementation. They are intentionally stored as editable vector assets in the repository so future contributors can inspect and adapt them.
+
+### Official Bright OS logo
+
+![Bright OS official logo](branding/icons/bright-os-logo.svg)
+
+Use this same mark and wordmark consistently in the boot experience, installer, login, desktop, Settings, Bright Store, Bright AI and release materials. The SVG is the initial proposed logo asset and remains subject to project-owner approval.
+
+### Desktop dashboard
+
+![Bright OS desktop dashboard concept](docs/design/desktop-dashboard.svg)
+
+The desktop concept includes the top system panel, clear workspace greeting, quick-launch tiles, system health summary, and a bottom dock. The dock and panel must remain usable with keyboard navigation and adapt to smaller displays.
+
+### Settings
+
+![Bright OS Settings concept](docs/design/settings.svg)
+
+Settings should use a stable category sidebar and a content area with consistent controls. Controls must distinguish temporary edits from saved values. Saving requires validation, permission checks, atomic persistence, and visible success/error/restart status.
+
+### Bright Store
+
+![Bright Store concept](docs/design/bright-store.svg)
+
+Store listings must show application purpose, compatibility, version, publisher/provenance, permissions, download size and installation state before installation. The illustrated engineering applications are planned catalogue entries, not yet ported or installable.
+
+### Bright AI
+
+![Bright AI concept](docs/design/bright-ai.svg)
+
+The AI interface separates Local AI and Cloud AI. The user chooses the provider/model and explicitly approves file sharing and proposed changes. AI is optional; core OS functionality must not depend on it.
+
+### Engineering workspace
+
+![Bright OS engineering workspace concept](docs/design/engineering-workspace.svg)
+
+The engineering workspace groups projects, optional engineering applications and a clear design/simulate/build/test/review workflow. It must not imply that AI or the OS has certified an engineering design as safe.
+
+### Additional screens to design against this visual system
+
+The same tokens and interaction rules must be applied to:
+- File Manager: locations, navigation, search, list/grid views, file operations, properties, permissions and storage status.
+- Login and lock screen: account identity, password entry, accessibility, recovery and session switching.
+- Application launcher and search: categories, keyboard-first search, pinned and recent applications.
+- Notifications and quick settings: readable notification history, network/audio/display controls and permission-aware actions.
+- Power menu: sleep, restart, shutdown and sign-out with clear confirmation for disruptive actions.
+- Installer and recovery: disk selection, partition summary, destructive-operation confirmation, progress, failure recovery and completion.
+- System Monitor: CPU, memory, storage, processes, services, temperatures where supported, and resource history.
+- Window management: focus, resize, move, snap, minimize, maximize, close and multi-window behaviour.
+
+All visuals are conceptual design references. They do not establish that the desktop toolkit, graphics stack, controls, storage service or applications have been implemented.
+
+---
+
 ## 15. Branding and visual identity
 
 ### 15.1 Brand assets
 
-The intended logo asset path is:
-
-- `branding/icons/bright-os-logo.svg`
-
-The previous repository reset removed existing tracked files, so **this logo file is not currently present**. This README records the logo and branding requirements so a future contributor can recreate the asset. Do not pretend the image already exists.
+The initial proposed logo SVG is now present at `branding/icons/bright-os-logo.svg`. The visual reference assets are in `docs/design/`. These are editable SVG design references, not implemented application screens; the logo remains subject to project-owner approval.
 
 ### 15.2 Logo design specification
 
@@ -1323,7 +1375,7 @@ Until separately approved, do not:
 | Engineering application ports | Not implemented. |
 | Security platform | Not implemented. |
 | Installer and recovery | Not implemented. |
-| Logo SVG and other brand assets | Not yet recreated in the reset repository; see branding specification. |
+| Bright OS logo SVG | Initial proposed vector asset added; pending owner approval. |\n| Desktop and application design references | SVG concepts added under `docs/design/`; not implemented UI. |
 | Bootable ISO | Not built from this clean baseline. |
 | Hardware compatibility | Not yet established from this clean baseline. |
 
