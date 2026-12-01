@@ -900,6 +900,47 @@ Benchmark each supported model/runtime combination on representative low-, mediu
 - Verify that Local/Offline mode makes no network requests containing prompts, memories, tasks or files.
 - Verify that Bright AI never claims to have remembered, scheduled, completed or deleted something unless the underlying operation succeeded.
 
+
+### 11.9 AI availability and complete manual operation
+
+**REQUIRED: Bright OS must remain fully usable when Bright AI is turned off or is not installed.** AI is an optional assistance layer, never a dependency for operating the computer.
+
+Bright OS must provide a clearly accessible **AI Control** setting with these modes:
+
+1. **AI Enabled:** Bright AI features are available according to the user's configured local/cloud permissions.
+2. **Manual Mode:** Disable AI assistance and AI-triggered actions. The user performs system, application, file, settings, update and task operations manually. Ordinary non-AI operating-system services continue running.
+3. **AI Fully Disabled:** Stop Bright AI services, local inference runtimes, model loading, background AI jobs and AI application integrations. Prevent AI from starting automatically until the user explicitly re-enables it.
+
+#### Manual operation requirements
+
+When either manual or fully disabled mode is selected:
+- The desktop, launcher, window manager, file manager, Settings, terminal/CLI and accessibility features remain fully functional.
+- Users can install, update and remove applications through Bright Store and the package manager without AI.
+- OS updates, security controls, firewall/network settings, user accounts, permissions, backups and recovery remain available without AI.
+- Users can configure devices, networking, display, sound, power, storage and peripherals manually.
+- Engineering and developer tools must remain usable without AI assistance.
+- Users can create and manage tasks and reminders manually through ordinary system applications.
+- No essential workflow may require asking Bright AI to complete it.
+
+#### Service and privacy behaviour
+
+- AI must not be required for boot, login, installation, shutdown, security enforcement, updates or recovery.
+- Turning AI off must stop AI-specific background processing and release model memory/resources safely.
+- Do not uninstall downloaded models or erase AI conversations, preferences or memories merely because AI is disabled; preserve user data unless the user separately chooses to delete it.
+- Re-enabling AI must be an explicit user action. Do not automatically restart AI after an update, reboot or settings migration if the user had disabled it.
+- Clearly distinguish disabling AI from disabling networking or other non-AI system services.
+- The setting must be available locally and must not depend on a cloud account or internet connection.
+- If an application has optional AI features, its non-AI functions must continue working and its interface must explain which AI-only features are unavailable.
+
+#### Acceptance tests
+
+- Boot, log in, install and use Bright OS with AI never installed.
+- Repeat core desktop, file, settings, networking, package, update, security and recovery workflows with AI Fully Disabled.
+- Verify no AI model is loaded and no AI background process or inference job remains active after disable completes.
+- Verify disabling AI does not delete user data or interrupt unrelated system services.
+- Verify AI remains disabled across reboot and system updates until the user explicitly enables it.
+- Verify every essential manual workflow has a documented non-AI path.
+
 ## 12. Security and privacy platform
 
 Security must be built into the platform, not added as a decorative application.
