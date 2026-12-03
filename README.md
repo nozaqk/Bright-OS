@@ -1,6 +1,6 @@
 # Bright OS
 
-> **Born in Africa. Built for the World.**
+> **Born in Africa. Build for the One.**
 
 **Bright OS Alpha 0.1 — Master Product, System Architecture, Interface and Implementation Specification**
 
@@ -72,7 +72,7 @@ The initial release is one operating system with a common core and configurable 
 | Initial firmware target | UEFI |
 | Minimum design target | 2 GB RAM, 20 GB storage |
 | Brand | NOZAQK |
-| Tagline | Born in Africa. Built for the World. |
+| Tagline | Born in Africa. Build for the One. |
 | Primary blue | `#3b82f6` |
 | Dark base | `#0f172a` |
 | Product model | One OS, one core, optional capabilities |
@@ -1283,7 +1283,7 @@ The repository must remain free of image assets. Do not add dashboard mock-ups, 
 
 ### 15.1 Text-only brand specification
 
-No logo or image asset is stored in this repository. The product identity is represented by the Bright OS name, the tagline **Born in Africa. Built for the World.**, and the documented colour and interface rules. Keep this repository free of image files, including SVG logos, raster logos, screenshots, wallpapers and promotional artwork.
+No logo or image asset is stored in this repository. The product identity is represented by the Bright OS name, the tagline **Born in Africa. Build for the One.**, and the documented colour and interface rules. Keep this repository free of image files, including SVG logos, raster logos, screenshots, wallpapers and promotional artwork.
 
 ### 15.2 Brand mark requirements (text-only specification)
 
@@ -1652,4 +1652,4 @@ The result should be lightweight at its core, capable when users install additio
 
 **One operating system. One coherent platform. Built from the ground up.**
 
-> **Bright OS — Born in Africa. Built for the World.**
+> **Bright OS — Born in Africa. Build for the One.**
