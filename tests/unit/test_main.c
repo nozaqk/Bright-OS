@@ -10,6 +10,7 @@
 
 #include "common/memmap.h"
 #include "kernel/pmm.h"
+#include "kernel/paging.h"
 
 static int checks;
 static int failures;
@@ -256,6 +257,76 @@ static void test_pmm_init_errors(void)
     CHECK(bright_pmm_init(&p, pmm_map, 4, bits, 256, MIB(5) - 4096 + 8192) == BRIGHT_PMM_ENOBITMAP);
 }
 
+/* ---- paging (ADR 0003): arena-backed table memory ---- */
+
+#define ARENA_PAGES 64
+#define ARENA_PHYS  0x400000ULL
+static uint8_t *arena;
+static uint64_t arena_next;
+
+static int arena_alloc(void *cookie, uint64_t *phys)
+{
+    (void)cookie;
+    if (arena_next >= ARENA_PAGES) {
+        return -1;
+    }
+    *phys = ARENA_PHYS + arena_next * 4096ULL;
+    arena_next++;
+    return 0;
+}
+
+static void *arena_to_ptr(void *cookie, uint64_t phys)
+{
+    (void)cookie;
+    if (phys < ARENA_PHYS || phys >= ARENA_PHYS + ARENA_PAGES * 4096ULL) {
+        return NULL;
+    }
+    return arena + (phys - ARENA_PHYS);
+}
+
+static void test_paging(void)
+{
+    BrightPageTables t;
+    uint64_t pa = 0;
+    uint64_t fl = 0;
+
+    arena = aligned_alloc(4096, ARENA_PAGES * 4096);
+    memset(arena, 0, ARENA_PAGES * 4096);
+    arena_next = 0;
+    CHECK(bright_paging_init(&t, arena_alloc, arena_to_ptr, NULL) == 0);
+    CHECK(t.tables == 1);
+
+    /* 2 MiB-aligned, 2 MiB long: one huge page, RX (no WRITE, no NX). */
+    CHECK(bright_paging_map(&t, MIB(4), MIB(4), MIB(2), 0) == 0);
+    CHECK(bright_paging_translate(&t, MIB(4) + 0x1234, &pa, &fl) == 0);
+    CHECK(pa == MIB(4) + 0x1234);
+    CHECK((fl & BRIGHT_PTE_WRITE) == 0 && (fl & BRIGHT_PTE_NX) == 0);
+
+    /* Unaligned 3-page region: 4 KiB pages, RW NX. */
+    CHECK(bright_paging_map(&t, MIB(10) + 4096, MIB(10) + 4096, 3 * 4096,
+                            BRIGHT_PTE_WRITE | BRIGHT_PTE_NX) == 0);
+    CHECK(bright_paging_translate(&t, MIB(10) + 4096 * 2 + 8, &pa, &fl) == 0);
+    CHECK(pa == MIB(10) + 4096 * 2 + 8);
+    CHECK((fl & BRIGHT_PTE_WRITE) != 0 && (fl & BRIGHT_PTE_NX) != 0);
+
+    /* Pages not mapped are reported as unmapped. */
+    CHECK(bright_paging_translate(&t, MIB(10), &pa, &fl) == BRIGHT_PAGING_EUNMAPPED);
+    CHECK(bright_paging_translate(&t, MIB(10) + 4096 * 4, &pa, &fl) == BRIGHT_PAGING_EUNMAPPED);
+
+    /* Refuse remapping a page and splitting a huge page. */
+    CHECK(bright_paging_map(&t, MIB(10) + 4096, MIB(20), 4096, 0) == BRIGHT_PAGING_EEXISTS);
+    CHECK(bright_paging_map(&t, MIB(4) + 4096, MIB(4) + 4096, 4096, 0) == BRIGHT_PAGING_EEXISTS);
+
+    /* Misaligned input is refused. */
+    CHECK(bright_paging_map(&t, MIB(30) + 1, MIB(30), 4096, 0) == BRIGHT_PAGING_EINVAL);
+
+    /* Running out of table frames is reported, not silently ignored. */
+    arena_next = ARENA_PAGES;
+    CHECK(bright_paging_map(&t, MIB(512), MIB(512), 4096, 0) == BRIGHT_PAGING_ENOMEM);
+
+    free(arena);
+}
+
 int main(void)
 {
     test_empty_map();
@@ -271,6 +342,7 @@ int main(void)
     test_pick_bitmap();
     test_pmm_alloc_all_and_errors();
     test_pmm_init_errors();
+    test_paging();
 
     printf("unit: %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

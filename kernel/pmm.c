@@ -214,6 +214,11 @@ long bright_pmm_selftest(BrightPmm *p)
     uint64_t addr;
     uint64_t f;
 
+    /* The self-test frees every allocated frame it scans, so it must run before anything else allocates. */
+    if (start_free != p->usable_frames - p->bitmap_frames) {
+        return -1;
+    }
+
     /* Exhaust the allocator. Every result must be a usable, non-bitmap, aligned frame. */
     while (bright_pmm_alloc_frame(p, &addr) == BRIGHT_PMM_OK) {
         if ((addr & (FRAME - 1)) != 0 || !in_usable(p, addr, FRAME)) {

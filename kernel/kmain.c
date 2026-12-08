@@ -1,10 +1,9 @@
 /*
- * Bright Kernel 0.0.2 — physical memory foundation (roadmap stage 3, ADR 0002).
+ * Bright Kernel 0.0.3 — memory foundation: frame allocator (stage 3, ADR 0002)
+ * and kernel-owned page tables with W^X (ADR 0003, pending review).
  *
- * Scope: identify the OS, validate boot information (layout 2), validate the
- * normalized memory map, initialize the frame allocator, run its self-test,
- * then perform a controlled halt. Not implemented: virtual memory, heap,
- * interrupts, scheduler, drivers.
+ * Not implemented: heap, interrupts beyond CPU exceptions, scheduler, drivers,
+ * higher-half kernel, user mode.
  */
 
 #include <stddef.h>
@@ -15,6 +14,10 @@
 #include "../common/memmap.h"
 #include "../common/serial.h"
 #include "../common/version.h"
+#include "arch.h"
+#include "exceptions.h"
+#include "kprint.h"
+#include "paging.h"
 #include "pmm.h"
 
 _Static_assert(__builtin_offsetof(BrightBootInfo, stack_top) == BRIGHT_KERNEL_STACK_OFFSET,
@@ -23,58 +26,13 @@ _Static_assert(sizeof(BrightMemRange) == 24, "BrightMemRange layout is part of b
 _Static_assert(sizeof(BrightBootInfo) == 96, "BrightBootInfo layout 2 is 96 bytes");
 
 #define MIB (1024ULL * 1024ULL)
+#define PAGE 4096ULL
 
-__attribute__((noreturn)) static void halt_forever(void)
-{
-    for (;;) {
-        __asm__ volatile("cli; hlt");
-    }
-}
-
-__attribute__((noreturn)) static void kpanic(const char *message)
-{
-    bright_serial_puts("KERNEL PANIC: ");
-    bright_serial_puts(message);
-    bright_serial_puts("\n");
-    halt_forever();
-}
-
-static void put_dec(uint64_t value)
-{
-    char buf[21];
-    int n = 0;
-
-    do {
-        buf[n++] = (char)('0' + (value % 10));
-        value /= 10;
-    } while (value != 0);
-    while (n > 0) {
-        bright_serial_putc(buf[--n]);
-    }
-}
-
-static void put_hex(uint64_t value)
-{
-    static const char digits[] = "0123456789abcdef";
-    int shift;
-
-    bright_serial_puts("0x");
-    for (shift = 60; shift >= 0; shift -= 4) {
-        bright_serial_putc(digits[(value >> shift) & 0xF]);
-    }
-}
-
-static void put_cpuid_chars(uint32_t reg)
-{
-    int i;
-
-    for (i = 0; i < 4; i++) {
-        char c = (char)((reg >> (8 * i)) & 0xFF);
-        if (c != 0) {
-            bright_serial_putc(c);
-        }
-    }
-}
+/* Symbols from kernel.ld. */
+extern char __image_start[];
+extern char __text_end[];
+extern char __rodata_end[];
+extern char __image_end[];
 
 static void report_cpu(void)
 {
@@ -83,29 +41,94 @@ static void report_cpu(void)
     uint32_t leaf;
 
     if (!__get_cpuid(0, &eax, &ebx, &ecx, &edx)) {
-        bright_serial_puts("cpu: CPUID not supported\n");
+        kputs("cpu: CPUID not supported\n");
         return;
     }
-    bright_serial_puts("cpu vendor: ");
-    put_cpuid_chars(ebx);
-    put_cpuid_chars(edx);
-    put_cpuid_chars(ecx);
-    bright_serial_puts("\n");
+    kputs("cpu vendor: ");
+    for (leaf = 0; leaf < 3; leaf++) {
+        uint32_t reg = leaf == 0 ? ebx : (leaf == 1 ? edx : ecx);
+        int i;
+        for (i = 0; i < 4; i++) {
+            char c = (char)((reg >> (8 * i)) & 0xFF);
+            if (c != 0) bright_serial_putc(c);
+        }
+    }
+    kputs("\n");
 
     __get_cpuid(0x80000000u, &max_ext, &ebx, &ecx, &edx);
     if (max_ext < 0x80000004u) {
-        bright_serial_puts("cpu brand: unavailable\n");
+        kputs("cpu brand: unavailable\n");
         return;
     }
-    bright_serial_puts("cpu brand: ");
+    kputs("cpu brand: ");
     for (leaf = 0x80000002u; leaf <= 0x80000004u; leaf++) {
+        int i;
         __get_cpuid(leaf, &eax, &ebx, &ecx, &edx);
-        put_cpuid_chars(eax);
-        put_cpuid_chars(ebx);
-        put_cpuid_chars(ecx);
-        put_cpuid_chars(edx);
+        uint32_t regs[4] = { eax, ebx, ecx, edx };
+        for (i = 0; i < 16; i++) {
+            char c = (char)((regs[i / 4] >> (8 * (i % 4))) & 0xFF);
+            if (c != 0) bright_serial_putc(c);
+        }
     }
-    bright_serial_puts("\n");
+    kputs("\n");
+}
+
+static int cpu_has_nx(void)
+{
+    uint32_t eax, ebx, ecx, edx;
+    uint32_t max_ext = 0;
+
+    __get_cpuid(0x80000000u, &max_ext, &ebx, &ecx, &edx);
+    if (max_ext < 0x80000001u) {
+        return 0;
+    }
+    __get_cpuid(0x80000001u, &eax, &ebx, &ecx, &edx);
+    return (edx >> 20) & 1;
+}
+
+static int pmm_alloc_cb(void *cookie, uint64_t *phys)
+{
+    return bright_pmm_alloc_frame((BrightPmm *)cookie, phys) == BRIGHT_PMM_OK ? 0 : -1;
+}
+
+/* Table frames are identity-addressable under both firmware and kernel tables. */
+static void *identity_to_ptr(void *cookie, uint64_t phys)
+{
+    (void)cookie;
+    return (void *)(uintptr_t)phys;
+}
+
+static void map_or_die(BrightPageTables *t, uint64_t va, uint64_t pa, uint64_t len, uint64_t flags)
+{
+    if (len == 0) {
+        return;
+    }
+    if (bright_paging_map(t, va, pa, len, flags) != BRIGHT_PAGING_OK) {
+        kpanic("page table mapping failed");
+    }
+}
+
+/*
+ * Identity-maps every normalized range as RW NX, except the kernel image,
+ * which is mapped section by section below.
+ */
+static void map_memory_map(BrightPageTables *t, const BrightMemRange *r, size_t n,
+                           uint64_t img_start, uint64_t img_end)
+{
+    size_t i;
+    const uint64_t flags = BRIGHT_PTE_WRITE | BRIGHT_PTE_NX;
+
+    for (i = 0; i < n; i++) {
+        uint64_t start = r[i].base;
+        uint64_t end = r[i].base + r[i].length;
+
+        if (start < img_end && end > img_start) {
+            if (start < img_start) map_or_die(t, start, start, img_start - start, flags);
+            if (end > img_end) map_or_die(t, img_end, img_end, end - img_end, flags);
+        } else {
+            map_or_die(t, start, start, end - start, flags);
+        }
+    }
 }
 
 __attribute__((noreturn)) void kmain(const BrightBootInfo *info)
@@ -113,20 +136,29 @@ __attribute__((noreturn)) void kmain(const BrightBootInfo *info)
     const BrightMemRange *ranges;
     BrightPmm pmm;
     BrightPmmStats stats;
+    BrightPageTables pt;
     uint64_t bitmap_phys;
     uint64_t bitmap_bytes;
+    uint64_t idt_frame;
+    uint64_t img_start = (uint64_t)(uintptr_t)__image_start;
+    uint64_t img_text_end = (uint64_t)(uintptr_t)__text_end;
+    uint64_t img_rodata_end = (uint64_t)(uintptr_t)__rodata_end;
+    uint64_t img_end = (uint64_t)(uintptr_t)__image_end;
+    uint64_t pa;
+    uint64_t fl;
+    uint64_t frame;
     long tested;
     size_t n;
     int rc;
 
     bright_serial_init();
-    bright_serial_puts("Bright OS ");
-    put_dec(BRIGHT_OS_VERSION_MAJOR);
-    bright_serial_puts(".");
-    put_dec(BRIGHT_OS_VERSION_MINOR);
-    bright_serial_puts(".");
-    put_dec(BRIGHT_OS_VERSION_PATCH);
-    bright_serial_puts(" kernel\n");
+    kputs("Bright OS ");
+    kput_dec(BRIGHT_OS_VERSION_MAJOR);
+    kputs(".");
+    kput_dec(BRIGHT_OS_VERSION_MINOR);
+    kputs(".");
+    kput_dec(BRIGHT_OS_VERSION_PATCH);
+    kputs(" kernel\n");
 
     if (info == NULL) {
         kpanic("no boot information");
@@ -140,26 +172,29 @@ __attribute__((noreturn)) void kmain(const BrightBootInfo *info)
     if (info->kernel_load_addr != BRIGHT_KERNEL_LOAD_ADDR || info->kernel_size == 0) {
         kpanic("kernel image location invalid");
     }
+    if (img_start != BRIGHT_KERNEL_LOAD_ADDR || img_text_end <= img_start ||
+        img_rodata_end < img_text_end || img_end < img_rodata_end) {
+        kpanic("kernel image sections out of order");
+    }
 
-    bright_serial_puts("boot info: OK (layout ");
-    put_dec(info->layout);
-    bright_serial_puts(", loader ");
-    put_dec(info->os_major);
-    bright_serial_puts(".");
-    put_dec(info->os_minor);
-    bright_serial_puts(".");
-    put_dec(info->os_patch);
-    bright_serial_puts(")\n");
+    kputs("boot info: OK (layout ");
+    kput_dec(info->layout);
+    kputs(", loader ");
+    kput_dec(info->os_major);
+    kputs(".");
+    kput_dec(info->os_minor);
+    kputs(".");
+    kput_dec(info->os_patch);
+    kputs(")\n");
 
-    bright_serial_puts("kernel image: loaded at ");
-    put_hex(info->kernel_load_addr);
-    bright_serial_puts(", ");
-    put_dec(info->kernel_size);
-    bright_serial_puts(" bytes\n");
+    kputs("kernel image: loaded at ");
+    kput_hex(info->kernel_load_addr);
+    kputs(", ");
+    kput_dec(info->kernel_size);
+    kputs(" bytes\n");
 
     report_cpu();
 
-    /* Memory map: validate what the loader produced rather than trusting it. */
     if (info->ranges_addr == 0 || info->ranges_count == 0 ||
         info->range_size != sizeof(BrightMemRange)) {
         kpanic("memory map absent or malformed");
@@ -170,11 +205,11 @@ __attribute__((noreturn)) void kmain(const BrightBootInfo *info)
         kpanic("memory map invariants violated");
     }
 
-    bright_serial_puts("memory map: ");
-    put_dec(n);
-    bright_serial_puts(" ranges\n");
+    kputs("memory map: ");
+    kput_dec(n);
+    kputs(" ranges\n");
 
-    /* Frame allocator. */
+    /* Frame allocator (ADR 0002). The self-test must run before any other allocation. */
     if (bright_pmm_pick_bitmap(ranges, n, &bitmap_phys) != 0) {
         kpanic("no room for frame bitmap");
     }
@@ -186,32 +221,98 @@ __attribute__((noreturn)) void kmain(const BrightBootInfo *info)
     }
     bright_pmm_stats(&pmm, &stats);
 
-    bright_serial_puts("frames: usable ");
-    put_dec(stats.usable_frames * BRIGHT_PAGE_SIZE / MIB);
-    bright_serial_puts(" MiB, free ");
-    put_dec(stats.free_frames * BRIGHT_PAGE_SIZE / MIB);
-    bright_serial_puts(" MiB, bitmap ");
-    put_dec(bitmap_bytes);
-    bright_serial_puts(" bytes at ");
-    put_hex(bitmap_phys);
-    bright_serial_puts("\n");
+    kputs("frames: usable ");
+    kput_dec(stats.usable_frames * PAGE / MIB);
+    kputs(" MiB, free ");
+    kput_dec(stats.free_frames * PAGE / MIB);
+    kputs(" MiB, bitmap ");
+    kput_dec(bitmap_bytes);
+    kputs(" bytes at ");
+    kput_hex(bitmap_phys);
+    kputs("\n");
 
     tested = bright_pmm_selftest(&pmm);
     if (tested < 0) {
         kpanic("frame allocator self-test failed");
     }
-    bright_serial_puts("pmm: self-test PASS (");
-    put_dec((uint64_t)tested);
-    bright_serial_puts(" frames)\n");
+    kputs("pmm: self-test PASS (");
+    kput_dec((uint64_t)tested);
+    kputs(" frames)\n");
 
-    bright_serial_puts("memory: total ");
-    put_dec(info->mem_total_bytes / MIB);
-    bright_serial_puts(" MiB, usable ");
-    put_dec(info->mem_usable_bytes / MIB);
-    bright_serial_puts(" MiB, map entries ");
-    put_dec(info->mem_map_entries);
-    bright_serial_puts("\n");
+    kputs("memory: total ");
+    kput_dec(info->mem_total_bytes / MIB);
+    kputs(" MiB, usable ");
+    kput_dec(info->mem_usable_bytes / MIB);
+    kputs(" MiB, map entries ");
+    kput_dec(info->mem_map_entries);
+    kputs("\n");
 
-    bright_serial_puts("controlled halt: milestone 0.0.2 complete\n");
-    halt_forever();
+    /* Protections (ADR 0003): NX needs EFER.NXE, and CR0.WP makes read-only
+     * pages fault for supervisor writes too, which the fault test relies on. */
+    if (!cpu_has_nx()) {
+        kpanic("NX not supported: W^X cannot be enforced");
+    }
+    write_msr(BRIGHT_MSR_EFER, read_msr(BRIGHT_MSR_EFER) | BRIGHT_EFER_NXE);
+    write_cr0(read_cr0() | BRIGHT_CR0_WP);
+
+    /* Exception handlers, so a fault is reported instead of a silent reset. */
+    if (pmm_alloc_cb(&pmm, &idt_frame) != 0) {
+        kpanic("no frame for IDT");
+    }
+    bright_exceptions_install(idt_frame);
+
+    /* Kernel-owned page tables. */
+    if (bright_paging_init(&pt, pmm_alloc_cb, identity_to_ptr, &pmm) != BRIGHT_PAGING_OK) {
+        kpanic("page table root allocation failed");
+    }
+    map_memory_map(&pt, ranges, n, img_start, img_end);
+    map_or_die(&pt, img_start, img_start, img_text_end - img_start, 0);                 /* text: RX */
+    map_or_die(&pt, img_text_end, img_text_end, img_rodata_end - img_text_end,
+               BRIGHT_PTE_NX);                                                          /* rodata: R NX */
+    map_or_die(&pt, img_rodata_end, img_rodata_end, img_end - img_rodata_end,
+               BRIGHT_PTE_WRITE | BRIGHT_PTE_NX);                                       /* data: RW NX */
+
+    write_cr3(pt.root_phys);
+
+    /* Check the permissions the page tables now enforce. */
+    if (bright_paging_translate(&pt, img_start, &pa, &fl) != BRIGHT_PAGING_OK ||
+        pa != img_start || (fl & BRIGHT_PTE_WRITE) || (fl & BRIGHT_PTE_NX)) {
+        kpanic("text mapping is not RX");
+    }
+    if (bright_paging_translate(&pt, img_text_end, &pa, &fl) != BRIGHT_PAGING_OK ||
+        (fl & BRIGHT_PTE_WRITE) || !(fl & BRIGHT_PTE_NX)) {
+        kpanic("rodata mapping is not R NX");
+    }
+    if (bright_paging_translate(&pt, img_rodata_end, &pa, &fl) != BRIGHT_PAGING_OK ||
+        !(fl & BRIGHT_PTE_WRITE) || !(fl & BRIGHT_PTE_NX)) {
+        kpanic("data mapping is not RW NX");
+    }
+    kputs("paging: kernel tables active (");
+    kput_dec(pt.tables);
+    kputs(" tables)\n");
+
+    /* Read/write through the new mapping on a frame the allocator hands out. */
+    if (pmm_alloc_cb(&pmm, &frame) != 0) {
+        kpanic("no frame for read/write check");
+    }
+    {
+        volatile uint64_t *p = (volatile uint64_t *)(uintptr_t)frame;
+        p[0] = 0x4252494748544F53ULL; /* "BRIGHTOS" */
+        p[1] = ~p[0];
+        if (p[0] != 0x4252494748544F53ULL || p[1] != ~0x4252494748544F53ULL) {
+            kpanic("read/write check failed");
+        }
+    }
+    if (bright_pmm_free_frame(&pmm, frame) != BRIGHT_PMM_OK) {
+        kpanic("could not free read/write check frame");
+    }
+    kputs("paging: read/write check PASS\n");
+
+    /* Fault test: a supervisor write to kernel text must raise a page fault.
+     * exception_dispatch prints the final lines and halts. */
+    {
+        volatile uint8_t *text = (volatile uint8_t *)(uintptr_t)img_start;
+        *text = 0;
+    }
+    kpanic("write to kernel text did not fault");
 }
