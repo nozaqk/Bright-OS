@@ -1,9 +1,10 @@
 /*
- * Bright Kernel 0.0.1 — first boot foundation.
+ * Bright Kernel 0.0.2 — physical memory foundation (roadmap stage 3, ADR 0002).
  *
- * Scope (spec §21.1): identify the OS, validate the boot information,
- * report CPU and memory information over serial, then perform a controlled halt.
- * Not implemented in 0.0.1: memory manager, scheduler, interrupts, drivers.
+ * Scope: identify the OS, validate boot information (layout 2), validate the
+ * normalized memory map, initialize the frame allocator, run its self-test,
+ * then perform a controlled halt. Not implemented: virtual memory, heap,
+ * interrupts, scheduler, drivers.
  */
 
 #include <stddef.h>
@@ -11,11 +12,17 @@
 #include <cpuid.h>
 
 #include "../common/bootinfo.h"
+#include "../common/memmap.h"
 #include "../common/serial.h"
 #include "../common/version.h"
+#include "pmm.h"
 
 _Static_assert(__builtin_offsetof(BrightBootInfo, stack_top) == BRIGHT_KERNEL_STACK_OFFSET,
                "BrightBootInfo.stack_top offset must match entry.S");
+_Static_assert(sizeof(BrightMemRange) == 24, "BrightMemRange layout is part of boot-info v2");
+_Static_assert(sizeof(BrightBootInfo) == 96, "BrightBootInfo layout 2 is 96 bytes");
+
+#define MIB (1024ULL * 1024ULL)
 
 __attribute__((noreturn)) static void halt_forever(void)
 {
@@ -103,6 +110,15 @@ static void report_cpu(void)
 
 __attribute__((noreturn)) void kmain(const BrightBootInfo *info)
 {
+    const BrightMemRange *ranges;
+    BrightPmm pmm;
+    BrightPmmStats stats;
+    uint64_t bitmap_phys;
+    uint64_t bitmap_bytes;
+    long tested;
+    size_t n;
+    int rc;
+
     bright_serial_init();
     bright_serial_puts("Bright OS ");
     put_dec(BRIGHT_OS_VERSION_MAJOR);
@@ -143,14 +159,59 @@ __attribute__((noreturn)) void kmain(const BrightBootInfo *info)
 
     report_cpu();
 
+    /* Memory map: validate what the loader produced rather than trusting it. */
+    if (info->ranges_addr == 0 || info->ranges_count == 0 ||
+        info->range_size != sizeof(BrightMemRange)) {
+        kpanic("memory map absent or malformed");
+    }
+    ranges = (const BrightMemRange *)(uintptr_t)info->ranges_addr;
+    n = (size_t)info->ranges_count;
+    if (bright_memmap_validate(ranges, n) != 0) {
+        kpanic("memory map invariants violated");
+    }
+
+    bright_serial_puts("memory map: ");
+    put_dec(n);
+    bright_serial_puts(" ranges\n");
+
+    /* Frame allocator. */
+    if (bright_pmm_pick_bitmap(ranges, n, &bitmap_phys) != 0) {
+        kpanic("no room for frame bitmap");
+    }
+    bitmap_bytes = bright_pmm_bitmap_bytes(ranges, n);
+    rc = bright_pmm_init(&pmm, ranges, n, (uint8_t *)(uintptr_t)bitmap_phys,
+                         bitmap_bytes, bitmap_phys);
+    if (rc != BRIGHT_PMM_OK) {
+        kpanic("frame allocator init failed");
+    }
+    bright_pmm_stats(&pmm, &stats);
+
+    bright_serial_puts("frames: usable ");
+    put_dec(stats.usable_frames * BRIGHT_PAGE_SIZE / MIB);
+    bright_serial_puts(" MiB, free ");
+    put_dec(stats.free_frames * BRIGHT_PAGE_SIZE / MIB);
+    bright_serial_puts(" MiB, bitmap ");
+    put_dec(bitmap_bytes);
+    bright_serial_puts(" bytes at ");
+    put_hex(bitmap_phys);
+    bright_serial_puts("\n");
+
+    tested = bright_pmm_selftest(&pmm);
+    if (tested < 0) {
+        kpanic("frame allocator self-test failed");
+    }
+    bright_serial_puts("pmm: self-test PASS (");
+    put_dec((uint64_t)tested);
+    bright_serial_puts(" frames)\n");
+
     bright_serial_puts("memory: total ");
-    put_dec(info->mem_total_bytes / (1024 * 1024));
+    put_dec(info->mem_total_bytes / MIB);
     bright_serial_puts(" MiB, usable ");
-    put_dec(info->mem_usable_bytes / (1024 * 1024));
+    put_dec(info->mem_usable_bytes / MIB);
     bright_serial_puts(" MiB, map entries ");
     put_dec(info->mem_map_entries);
     bright_serial_puts("\n");
 
-    bright_serial_puts("controlled halt: milestone 0.0.1 complete\n");
+    bright_serial_puts("controlled halt: milestone 0.0.2 complete\n");
     halt_forever();
 }
