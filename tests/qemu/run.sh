@@ -1,0 +1,106 @@
+#!/bin/sh
+# Bright OS 0.0.1 QEMU boot test.
+#
+# Builds the image, places BOOTX64.EFI and KERNEL.BIN on a FAT ESP, boots it under
+# OVMF in QEMU, waits for the kernel's milestone marker on the serial port, then
+# checks the serial log. The kernel halts by design, so QEMU is stopped by this script.
+#
+# Environment overrides: OVMF_CODE, OVMF_VARS_SRC, QEMU_TIMEOUT (seconds).
+
+set -eu
+
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+BUILD="$ROOT/build"
+OVMF_CODE="${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.fd}"
+OVMF_VARS_SRC="${OVMF_VARS_SRC:-/usr/share/OVMF/OVMF_VARS_4M.fd}"
+TIMEOUT="${QEMU_TIMEOUT:-90}"
+ESP="$BUILD/esp.img"
+LOG="$BUILD/qemu-serial.log"
+DONE_MARKER="controlled halt: milestone 0.0.1 complete"
+
+for tool in qemu-system-x86_64 mformat mmd mcopy dd make grep; do
+    if ! command -v "$tool" >/dev/null 2>&1; then
+        echo "FAIL: missing tool: $tool" >&2
+        exit 2
+    fi
+done
+if [ ! -f "$OVMF_CODE" ] || [ ! -f "$OVMF_VARS_SRC" ]; then
+    echo "FAIL: OVMF firmware not found ($OVMF_CODE)" >&2
+    exit 2
+fi
+
+make -C "$ROOT" --no-print-directory all
+
+rm -f "$ESP" "$LOG"
+dd if=/dev/zero of="$ESP" bs=1M count=64 status=none
+mformat -i "$ESP" -F -v BRIGHTOS ::
+mmd -i "$ESP" ::/EFI ::/EFI/BOOT ::/BRIGHT
+mcopy -i "$ESP" "$BUILD/BOOTX64.EFI" ::/EFI/BOOT/BOOTX64.EFI
+mcopy -i "$ESP" "$BUILD/KERNEL.BIN" ::/BRIGHT/KERNEL.BIN
+cp "$OVMF_VARS_SRC" "$BUILD/OVMF_VARS.fd"
+
+qemu-system-x86_64 \
+    -machine q35 -accel tcg -cpu qemu64 -m 256M -display none -no-reboot \
+    -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
+    -drive if=pflash,format=raw,file="$BUILD/OVMF_VARS.fd" \
+    -drive format=raw,file="$ESP" \
+    -serial file:"$LOG" >/dev/null 2>&1 &
+QPID=$!
+
+waited=0
+while [ "$waited" -lt "$TIMEOUT" ]; do
+    if [ -f "$LOG" ] && grep -qF "$DONE_MARKER" "$LOG"; then
+        break
+    fi
+    sleep 1
+    waited=$((waited + 1))
+done
+kill "$QPID" 2>/dev/null || true
+wait "$QPID" 2>/dev/null || true
+
+fail=0
+check() {
+    if [ -f "$LOG" ] && grep -qF -- "$1" "$LOG"; then
+        echo "PASS: $1"
+    else
+        echo "FAIL: $1"
+        fail=1
+    fi
+}
+
+check_re() {
+    if [ -f "$LOG" ] && grep -qE -- "$1" "$LOG"; then
+        echo "PASS: /$1/"
+    else
+        echo "FAIL: /$1/"
+        fail=1
+    fi
+}
+
+echo "--- artifacts"
+for f in "$BUILD/BOOTX64.EFI" "$BUILD/KERNEL.BIN"; do
+    if [ -s "$f" ]; then echo "PASS: built $(basename "$f")"; else echo "FAIL: missing $f"; fail=1; fi
+done
+
+echo "--- boot log ($LOG)"
+check "Bright Boot 0.0.1: starting"
+check "Bright Boot: kernel loaded at 0x200000"
+check "Bright OS 0.0.1 kernel"
+check "boot info: OK (layout 1, loader 0.0.1)"
+check "kernel image: loaded at 0x0000000000200000"
+check_re "cpu vendor: [A-Za-z]{12}"
+check_re "cpu brand: [^ ].*"
+check_re "memory: total [0-9]+ MiB, usable [0-9]+ MiB, map entries [0-9]+"
+check "$DONE_MARKER"
+
+if [ -f "$LOG" ] && grep -qF "KERNEL PANIC" "$LOG"; then
+    echo "FAIL: kernel panic present in log"
+    fail=1
+fi
+
+if [ "$fail" -eq 0 ]; then
+    echo "RESULT: PASS (QEMU+OVMF boot, milestone 0.0.1)"
+else
+    echo "RESULT: FAIL — see $LOG"
+fi
+exit "$fail"

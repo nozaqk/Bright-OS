@@ -1618,14 +1618,15 @@ Until separately approved, do not:
 
 ## 25. Current project status
 
-**Status: specification and repository reset; implementation has not started from this clean baseline.**
+**Status: specification, plus milestone 0.0.1 (UEFI kernel bring-up proof) implemented on a feature branch and tested in QEMU. Not a desktop, installer or usable OS release.**
 
 | Item | Current status |
 |---|---|
-| Repository | Current `main` branch contains only `README.md`; all tracked logo and image assets have been removed. |
+| Repository | Milestone 0.0.1 adds `boot/`, `kernel/`, `common/`, `tests/qemu/`, `docs/`, and a `Makefile`. Image assets remain excluded. |
 | Root README | This document is the complete current Bright OS product and engineering specification. |
-| Bright Boot | Not implemented. |
-| Bright Kernel | Not implemented. |
+| Bright Boot 0.0.1 | Built (`make`) and tested in QEMU+OVMF on x86-64 with the boot-information contract v1. Kernel integrity validation and Secure Boot are not implemented. Not tested on physical hardware. |
+| Bright Kernel 0.0.1 | Built and tested in QEMU: serial identity, boot-info validation, CPU vendor and brand, memory summary, controlled halt. No memory manager, interrupts, scheduler or drivers yet. Not tested on physical hardware. |
+| Toolchain | Milestone 0.0.1 uses C with gnu-efi and gcc, an exception to the Rust preference recorded in `docs/adr/0001-toolchain-for-milestone-0.0.1.md` and awaiting review. |
 | HAL and drivers | Not implemented. |
 | System libraries and services | Not implemented. |
 | Filesystem and networking | Not implemented. |
