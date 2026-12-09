@@ -70,3 +70,21 @@ size_t pci_scan(struct pci_dev *out, size_t cap)
     }
     return n;
 }
+
+int pci_msix_enabled(uint8_t bus, uint8_t dev, uint8_t fn)
+{
+    uint32_t status = pci_read32(bus, dev, fn, PCI_REG_COMMAND) >> 16;
+    uint32_t ptr;
+    unsigned hops;
+
+    if (!(status & 0x0010)) return 0;   /* no capability list */
+    ptr = pci_read32(bus, dev, fn, 0x34) & 0xFF;
+    for (hops = 0; ptr != 0 && hops < 48; hops++) {
+        uint32_t w = pci_read32(bus, dev, fn, (uint8_t)(ptr & 0xFC));
+        if ((w & 0xFF) == 0x11) {                 /* MSI-X capability */
+            return ((w >> 31) & 1) != 0;          /* enable bit, bit 15 of the control word */
+        }
+        ptr = (w >> 8) & 0xFF;
+    }
+    return 0;
+}

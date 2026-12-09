@@ -1,6 +1,7 @@
 #include "hal.h"
 
 #include "kprint.h"
+#include "virtio_blk.h"
 #include "virtio_rng.h"
 
 /* Non-zero magic keeps this in .data (the kernel must not use .bss). */
@@ -11,6 +12,7 @@ static struct {
 
 static const struct bright_driver g_drivers[] = {
     { "virtio-rng", VIRTIO_VENDOR_ID, VIRTIO_RNG_DEVICE_LEGACY, virtio_rng_probe },
+    { "virtio-blk", VIRTIO_VENDOR_ID, VIRTIO_BLK_DEVICE_LEGACY, virtio_blk_probe },
 };
 
 #define DRIVER_COUNT (sizeof(g_drivers) / sizeof(g_drivers[0]))

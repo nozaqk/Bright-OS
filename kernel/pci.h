@@ -25,6 +25,9 @@ struct pci_dev {
 uint32_t pci_read32(uint8_t bus, uint8_t dev, uint8_t fn, uint8_t off);
 void pci_write32(uint8_t bus, uint8_t dev, uint8_t fn, uint8_t off, uint32_t value);
 
+/* 1 if the function's MSI-X capability exists and is enabled, else 0. */
+int pci_msix_enabled(uint8_t bus, uint8_t dev, uint8_t fn);
+
 /* Scans bus 0 and fills out with up to cap functions. Returns the count found. */
 size_t pci_scan(struct pci_dev *out, size_t cap);
 

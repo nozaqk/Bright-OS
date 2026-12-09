@@ -27,6 +27,8 @@
 #include "hal.h"
 #include "pci.h"
 #include "virtio_rng.h"
+#include "block.h"
+#include "fs.h"
 #include "service.h"
 
 _Static_assert(__builtin_offsetof(BrightBootInfo, stack_top) == BRIGHT_KERNEL_STACK_OFFSET,
@@ -366,10 +368,37 @@ __attribute__((noreturn)) void kmain(const BrightBootInfo *info)
             kputs("\n");
         }
         if (hal_probe_pci(devs, nd) == 0) {
-            kpanic("no driver bound (virtio-rng expected)");
+            kpanic("no driver bound (virtio-rng and virtio-blk expected)");
         }
         if (virtio_rng_selftest() != 0) {
             kpanic("virtio-rng self-test failed");
+        }
+    }
+
+    /* Storage (ADR 0008): capacity, mount or format, then the filesystem self-test. */
+    {
+        uint64_t sectors = block_capacity();
+
+        if (sectors == 0) {
+            kpanic("no block device bound (virtio-blk expected)");
+        }
+        kputs("block: capacity ");
+        kput_dec(sectors);
+        kputs(" sectors\n");
+        if (bfs_mount() == 0) {
+            kputs("fs: mounted generation ");
+            kput_dec(bfs_generation());
+            kputs("\n");
+        } else {
+            if (bfs_format() != 0) {
+                kpanic("fs: format failed");
+            }
+            kputs("fs: formatted new volume, generation ");
+            kput_dec(bfs_generation());
+            kputs("\n");
+        }
+        if (bfs_selftest() != 0) {
+            kpanic("fs: self-test failed");
         }
     }
 
