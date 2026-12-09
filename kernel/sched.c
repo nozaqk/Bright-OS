@@ -189,6 +189,23 @@ static uint64_t *switch_to_next(uint64_t *frame)
     return (uint64_t *)(uintptr_t)g_kstate.threads[next].sp;
 }
 
+uint64_t *sched_block_current(uint64_t *frame)
+{
+    check_magic();
+    g_kstate.threads[g_kstate.current].state = SCHED_STATE_BLOCKED;
+    return switch_to_next(frame);
+}
+
+void sched_wake_with(size_t idx, uint64_t value)
+{
+    uint64_t *f;
+
+    check_magic();
+    f = (uint64_t *)(uintptr_t)g_kstate.threads[idx].sp;
+    f[SCHED_FRAME_RAX] = value;
+    g_kstate.threads[idx].state = SCHED_STATE_READY;
+}
+
 uint64_t *sched_exit_current(uint64_t *frame)
 {
     check_magic();

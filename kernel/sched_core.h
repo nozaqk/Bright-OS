@@ -13,6 +13,7 @@
 #define SCHED_STATE_READY     1u
 #define SCHED_STATE_SLEEPING  2u
 #define SCHED_STATE_EXITED    3u
+#define SCHED_STATE_BLOCKED   4u   /* waiting on IPC; only a waker makes it READY */
 
 struct sched_thread {
     uint64_t sp;          /* saved interrupt frame pointer */

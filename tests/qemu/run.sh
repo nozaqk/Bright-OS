@@ -1,5 +1,5 @@
 #!/bin/sh
-# Bright OS 0.0.5 QEMU boot test.
+# Bright OS 0.0.6 QEMU boot test.
 #
 # Builds the image, places BOOTX64.EFI and KERNEL.BIN on a FAT ESP, boots it under
 # OVMF in QEMU, waits for the kernel's milestone marker on the serial port, then
@@ -17,7 +17,7 @@ TIMEOUT="${QEMU_TIMEOUT:-120}"
 QEMU_MEM="${QEMU_MEM:-256M}"
 ESP="$BUILD/esp.img"
 LOG="$BUILD/qemu-serial.log"
-DONE_MARKER="controlled halt: milestone 0.0.5 complete"
+DONE_MARKER="controlled halt: milestone 0.0.6 complete"
 
 for tool in qemu-system-x86_64 mformat mmd mcopy dd make grep; do
     if ! command -v "$tool" >/dev/null 2>&1; then
@@ -84,10 +84,10 @@ for f in "$BUILD/BOOTX64.EFI" "$BUILD/KERNEL.BIN"; do
 done
 
 echo "--- boot log ($LOG, QEMU memory $QEMU_MEM)"
-check "Bright Boot 0.0.5: starting"
+check "Bright Boot 0.0.6: starting"
 check "Bright Boot: kernel loaded at 0x200000"
-check "Bright OS 0.0.5 kernel"
-check "boot info: OK (layout 2, loader 0.0.5)"
+check "Bright OS 0.0.6 kernel"
+check "boot info: OK (layout 2, loader 0.0.6)"
 check "kernel image: loaded at 0x0000000000200000"
 check_re "cpu vendor: [A-Za-z]{12}"
 check_re "cpu brand: [^ ].*"
@@ -108,6 +108,15 @@ check "process: exit 0"
 check "user: hello from ring 3"
 check_re "process: killed by vector 14 at rip 0x[0-9a-f]+, cr2 0x0000000000200000, error 0x0000000000000007"
 check "user: processes finished"
+check "service: started logger"
+check "service: started client"
+check "service: started flaky"
+check "hello over ipc"
+check "service: client exited with status 0"
+check "service: restarting flaky (restart 1 of 2)"
+check "service: restarting flaky (restart 2 of 2)"
+check "service: flaky failed: restart limit (2) reached"
+check "services: client delivered, flaky restart limit enforced"
 check_re "memory: total [0-9]+ MiB, usable [0-9]+ MiB, map entries [0-9]+"
 check "$DONE_MARKER"
 
@@ -117,7 +126,7 @@ if [ -f "$LOG" ] && grep -qF "KERNEL PANIC" "$LOG"; then
 fi
 
 if [ "$fail" -eq 0 ]; then
-    echo "RESULT: PASS (QEMU+OVMF boot, milestone 0.0.5, memory $QEMU_MEM)"
+    echo "RESULT: PASS (QEMU+OVMF boot, milestone 0.0.6, memory $QEMU_MEM)"
 else
     echo "RESULT: FAIL — see $LOG"
 fi

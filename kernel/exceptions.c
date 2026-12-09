@@ -3,6 +3,7 @@
 #include "arch.h"
 #include "kprint.h"
 #include "sched.h"
+#include "user.h"
 
 extern const uint64_t exc_table[BRIGHT_EXCEPTION_VECTORS];
 extern const uint64_t irq_table[BRIGHT_IDT_VECTORS - BRIGHT_EXCEPTION_VECTORS];
@@ -62,7 +63,7 @@ uint64_t *exception_dispatch(uint64_t *frame)
         kput_hex(error);
         kputs(")\n");
         kputs("paging: guard page fault PASS\n");
-        kputs("controlled halt: milestone 0.0.5 complete\n");
+        kputs("controlled halt: milestone 0.0.6 complete\n");
         halt_forever();
     }
 
@@ -76,7 +77,7 @@ uint64_t *exception_dispatch(uint64_t *frame)
         kputs(", error ");
         kput_hex(error);
         kputs("\n");
-        return sched_exit_current(frame);
+        return user_end_current(frame, 128 + vector); /* status as a shell would report it */
     }
 
     kputs("exception: vector ");
