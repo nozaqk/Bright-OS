@@ -39,5 +39,5 @@ SECTIONS
     }
 
     /* The kernel must not need .bss: it would be unmapped by the image sections. */
-    ASSERT(SIZEOF(.bss) == 0, "kernel 0.0.3 must not use .bss")
+    ASSERT(SIZEOF(.bss) == 0, "kernel must not use .bss")
 }
