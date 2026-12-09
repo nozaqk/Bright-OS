@@ -16,6 +16,7 @@
 #include "kernel/ipc_core.h"
 #include "kernel/pci_core.h"
 #include "kernel/virtio_core.h"
+#include "kernel/fs_core.h"
 
 static int checks;
 static int failures;
@@ -545,6 +546,81 @@ static void test_pci_and_virtio_core(void)
     CHECK(virtio_vring_layout(65536, &l) == -1);
 }
 
+static void test_fs_core(void)
+{
+    struct bfs_super s;
+    struct bfs_super t;
+    uint8_t img[512];
+    struct bfs_extent used[2] = { { 2, 4 }, { 6, 10 } };
+    struct bfs_extent e[4];
+    uint64_t st = 0;
+
+    /* CRC-32 check value and empty input. */
+    CHECK(bfs_crc32((const uint8_t *)"123456789", 9) == 0xCBF43926u);
+    CHECK(bfs_crc32((const uint8_t *)"", 0) == 0);
+
+    /* Sector arithmetic and names. */
+    CHECK(bfs_sectors_for(0) == 0 && bfs_sectors_for(1) == 1 && bfs_sectors_for(512) == 1 &&
+          bfs_sectors_for(513) == 2);
+    CHECK(bfs_name_valid("alpha") && bfs_name_valid("123456789012345"));
+    CHECK(!bfs_name_valid("") && !bfs_name_valid("1234567890123456") && !bfs_name_valid("a b") &&
+          !bfs_name_valid(NULL));
+
+    /* Superblock round trip. */
+    memset(&s, 0, sizeof(s));
+    s.generation = 7;
+    s.total_sectors = 8192;
+    s.count = 2;
+    strcpy(s.files[0].name, "alpha");
+    s.files[0].size = 600;
+    s.files[0].start = 2;
+    strcpy(s.files[1].name, "beta");
+    s.files[1].size = 10;
+    s.files[1].start = 4;
+    bfs_super_encode(&s, img);
+    CHECK(bfs_super_decode(img, 8192, &t) == BFS_OK);
+    CHECK(t.generation == 7 && t.total_sectors == 8192 && t.count == 2);
+    CHECK(strcmp(t.files[0].name, "alpha") == 0 && t.files[0].size == 600 && t.files[0].start == 2);
+    CHECK(strcmp(t.files[1].name, "beta") == 0 && t.files[1].size == 10 && t.files[1].start == 4);
+
+    /* Rejections: bad magic, bad version, bad CRC, wrong device size. */
+    img[0] ^= 1;
+    CHECK(bfs_super_decode(img, 8192, &t) == BFS_E_MAGIC);
+    img[0] ^= 1;
+    img[8] = 2;
+    CHECK(bfs_super_decode(img, 8192, &t) == BFS_E_VERSION);
+    img[8] = 1;
+    img[300] ^= 0x40;
+    CHECK(bfs_super_decode(img, 8192, &t) == BFS_E_CRC);
+    img[300] ^= 0x40;
+    CHECK(bfs_super_decode(img, 4096, &t) == BFS_E_FORMAT);
+    CHECK(bfs_super_decode(img, 8192, &t) == BFS_OK);
+
+    /* A valid CRC over bad content is still rejected: extent out of range, overlap. */
+    s.files[0].start = 9000;
+    bfs_super_encode(&s, img);
+    CHECK(bfs_super_decode(img, 8192, &t) == BFS_E_FORMAT);
+    s.files[0].start = 2;
+    s.files[1].start = 3;
+    bfs_super_encode(&s, img);
+    CHECK(bfs_super_decode(img, 8192, &t) == BFS_E_FORMAT);
+
+    /* Lookup and used extents (zero-size files take no space). */
+    s.files[1].start = 4;
+    s.files[1].size = 0;
+    bfs_super_encode(&s, img);
+    CHECK(bfs_super_decode(img, 8192, &t) == BFS_OK);
+    CHECK(bfs_find(&t, "alpha") == 0 && bfs_find(&t, "alph") < 0 && bfs_find(&t, "alphabet") < 0);
+    CHECK(bfs_used_extents(&t, e, 4) == 1 && e[0].start == 2 && e[0].end == 4);
+
+    /* First fit: lowest start at or after sector 2 with enough free sectors. */
+    CHECK(bfs_find_run(used, 2, 100, 2, &st) == BFS_OK && st == 4);
+    CHECK(bfs_find_run(used, 2, 100, 3, &st) == BFS_OK && st == 10);
+    CHECK(bfs_find_run(used, 2, 9, 3, &st) == BFS_E_NOSPACE);
+    CHECK(bfs_find_run(used, 2, 100, 0, &st) == BFS_E_ARG);
+    CHECK(bfs_find_run(NULL, 0, 100, 1, &st) == BFS_OK && st == 2);
+}
+
 int main(void)
 {
     test_empty_map();
@@ -568,6 +644,7 @@ int main(void)
     test_paging_user_bit();
     test_ipc_queue();
     test_pci_and_virtio_core();
+    test_fs_core();
 
     printf("unit: %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

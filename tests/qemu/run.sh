@@ -1,5 +1,5 @@
 #!/bin/sh
-# Bright OS 0.0.7 QEMU boot test.
+# Bright OS 0.0.8 QEMU boot test.
 #
 # Builds the image, places BOOTX64.EFI and KERNEL.BIN on a FAT ESP, boots it under
 # OVMF in QEMU, waits for the kernel's milestone marker on the serial port, then
@@ -17,7 +17,8 @@ TIMEOUT="${QEMU_TIMEOUT:-120}"
 QEMU_MEM="${QEMU_MEM:-256M}"
 ESP="$BUILD/esp.img"
 LOG="$BUILD/qemu-serial.log"
-DONE_MARKER="controlled halt: milestone 0.0.7 complete"
+DONE_MARKER="controlled halt: milestone 0.0.8 complete"
+DISK="$BUILD/disk.img"
 
 for tool in qemu-system-x86_64 mformat mmd mcopy dd make grep; do
     if ! command -v "$tool" >/dev/null 2>&1; then
@@ -32,17 +33,21 @@ fi
 
 make -C "$ROOT" --no-print-directory all
 
-rm -f "$ESP" "$LOG"
+rm -f "$ESP" "$LOG" "$DISK"
 dd if=/dev/zero of="$ESP" bs=1M count=64 status=none
 mformat -i "$ESP" -F -v BRIGHTOS ::
 mmd -i "$ESP" ::/EFI ::/EFI/BOOT ::/BRIGHT
 mcopy -i "$ESP" "$BUILD/BOOTX64.EFI" ::/EFI/BOOT/BOOTX64.EFI
 mcopy -i "$ESP" "$BUILD/KERNEL.BIN" ::/BRIGHT/KERNEL.BIN
 cp "$OVMF_VARS_SRC" "$BUILD/OVMF_VARS.fd"
+# 4 MiB raw disk (8192 sectors) for virtio-blk; created zeroed, so the first boot formats it.
+dd if=/dev/zero of="$DISK" bs=512 count=8192 status=none
 
 qemu-system-x86_64 \
     -machine q35 -accel tcg -cpu qemu64 -m "$QEMU_MEM" -display none -no-reboot \
     -device virtio-rng-pci \
+    -drive file="$DISK",if=none,id=disk0,format=raw \
+    -device virtio-blk-pci,drive=disk0,vectors=0,disable-modern=on \
     -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
     -drive if=pflash,format=raw,file="$BUILD/OVMF_VARS.fd" \
     -drive format=raw,file="$ESP" \
@@ -85,10 +90,10 @@ for f in "$BUILD/BOOTX64.EFI" "$BUILD/KERNEL.BIN"; do
 done
 
 echo "--- boot log ($LOG, QEMU memory $QEMU_MEM)"
-check "Bright Boot 0.0.7: starting"
+check "Bright Boot 0.0.8: starting"
 check "Bright Boot: kernel loaded at 0x200000"
-check "Bright OS 0.0.7 kernel"
-check "boot info: OK (layout 2, loader 0.0.7)"
+check "Bright OS 0.0.8 kernel"
+check "boot info: OK (layout 2, loader 0.0.8)"
 check "kernel image: loaded at 0x0000000000200000"
 check_re "cpu vendor: [A-Za-z]{12}"
 check_re "cpu brand: [^ ].*"
@@ -123,6 +128,12 @@ check_re "pci: bus 0 dev [0-9]+ fn [0-9]+ vendor 0x0*1af4 device 0x0*1005"
 check_re "driver: virtio-rng bound to bus 0 dev [0-9]+ fn 0"
 check "virtio-rng: PASS (32 bytes, two reads differ)"
 check_re "memory: total [0-9]+ MiB, usable [0-9]+ MiB, map entries [0-9]+"
+check_re "driver: virtio-blk bound to bus 0 dev [0-9]+ fn 0"
+check_re "block: capacity 8192 sectors"
+check_re "fs: (formatted new volume, generation 1|mounted generation [0-9]+)"
+check "fs: uncommitted write invisible after remount: PASS"
+check_re "fs: recovered generation [0-9]+ after corrupt newest superblock: PASS"
+check_re "fs: round trip PASS \\(delta, 700 bytes, generation [0-9]+\\)"
 check "$DONE_MARKER"
 
 if [ -f "$LOG" ] && grep -qF "KERNEL PANIC" "$LOG"; then
@@ -131,7 +142,7 @@ if [ -f "$LOG" ] && grep -qF "KERNEL PANIC" "$LOG"; then
 fi
 
 if [ "$fail" -eq 0 ]; then
-    echo "RESULT: PASS (QEMU+OVMF boot, milestone 0.0.7, memory $QEMU_MEM)"
+    echo "RESULT: PASS (QEMU+OVMF boot, milestone 0.0.8, memory $QEMU_MEM)"
 else
     echo "RESULT: FAIL — see $LOG"
 fi
