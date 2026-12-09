@@ -1618,7 +1618,7 @@ Until separately approved, do not:
 
 ## 25. Current project status
 
-**Status: specification, plus milestones 0.0.1 (UEFI kernel bring-up), 0.0.2 (physical memory, ADR 0002) and 0.0.3 (kernel page tables and W^X, ADR 0003). ADRs 0002 and 0003 are pending review. Tested in QEMU only. Not a desktop, installer or usable OS release.**
+**Status: specification, plus milestones 0.0.1 (UEFI kernel bring-up), 0.0.2 (physical memory, ADR 0002), 0.0.3 (kernel page tables and W^X, ADR 0003) and 0.0.4 (LAPIC timer, IRQ dispatch and round-robin threads, ADR 0004). ADRs 0002 to 0004 are pending review. Tested in QEMU only. Not a desktop, installer or usable OS release.**
 
 | Item | Current status |
 |---|---|
@@ -1626,6 +1626,7 @@ Until separately approved, do not:
 | Root README | This document is the complete current Bright OS product and engineering specification. |
 | Bright Boot 0.0.2 | Built (`make`) and tested in QEMU+OVMF on x86-64 with the boot-information contract v2 and a normalized physical memory map. Kernel integrity validation and Secure Boot are not implemented. Not tested on physical hardware. |
 | Bright Kernel 0.0.3 | Built and tested in QEMU at 256 MiB and 2 GiB: serial identity, boot-info v2 validation, CPU vendor and brand, normalized memory map, frame allocator with self-test (ADR 0002), kernel-owned page tables with W^X and a page-fault test (ADR 0003). Both ADRs pending review. No higher-half kernel, heap, scheduler, drivers or user mode yet. Not tested on physical hardware. |
+| Bright Kernel 0.0.4 | Built and tested in QEMU at 256 MiB and 2 GiB: kernel-owned GDT, 256-entry IDT, LAPIC timer calibrated against the PIT with the legacy PIC masked, 1 kHz tick, sleep and round-robin scheduling of kernel threads with per-thread stacks and guard pages (ADR 0004), and a guard-page write fault as the final test. Kernel-mode only, no IST stacks, so a real stack overflow would not be recovered. ADR 0004 pending review. Not tested on physical hardware. |
 | Toolchain | Milestone 0.0.1 uses C with gnu-efi and gcc, an exception to the Rust preference recorded in `docs/adr/0001-toolchain-for-milestone-0.0.1.md` and awaiting review. |
 | HAL and drivers | Not implemented. |
 | System libraries and services | Not implemented. |

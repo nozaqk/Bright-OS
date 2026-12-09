@@ -4,7 +4,7 @@
 #define HUGE_PAGE  (2ULL * 1024ULL * 1024ULL)
 #define ADDR_MASK  0x000FFFFFFFFFF000ULL
 #define ENTRIES    512u
-#define KEEP_BITS  (BRIGHT_PTE_WRITE | BRIGHT_PTE_NX)
+#define KEEP_BITS  (BRIGHT_PTE_WRITE | BRIGHT_PTE_NX | BRIGHT_PTE_PWT | BRIGHT_PTE_PCD)
 
 static uint64_t *table_at(const BrightPageTables *t, uint64_t phys)
 {
@@ -153,5 +153,67 @@ int bright_paging_translate(const BrightPageTables *t, uint64_t va, uint64_t *pa
     }
     *pa = (e & ADDR_MASK) | (va & (PAGE - 1));
     *flags = e & KEEP_BITS;
+    return BRIGHT_PAGING_OK;
+}
+
+static int split_huge(BrightPageTables *t, uint64_t va)
+{
+    uint64_t pdpt;
+    uint64_t pd;
+    uint64_t *pdtbl;
+    uint64_t *pttbl;
+    uint64_t pt;
+    uint64_t e;
+    uint64_t base;
+    uint64_t flags;
+    unsigned i;
+    int rc;
+
+    rc = child_table(t, t->root_phys, index_at(va, 39), 0, &pdpt);
+    if (rc != BRIGHT_PAGING_OK) return rc;
+    rc = child_table(t, pdpt, index_at(va, 30), 0, &pd);
+    if (rc != BRIGHT_PAGING_OK) return rc;
+
+    pdtbl = table_at(t, pd);
+    e = pdtbl[index_at(va, 21)];
+    if (!(e & BRIGHT_PTE_PRESENT)) return BRIGHT_PAGING_EUNMAPPED;
+    if (!(e & BRIGHT_PTE_HUGE)) return BRIGHT_PAGING_OK; /* already a 4 KiB table */
+
+    if (t->alloc_frame(t->cookie, &pt) != 0) return BRIGHT_PAGING_ENOMEM;
+    zero_table(table_at(t, pt));
+    pttbl = table_at(t, pt);
+    base = e & ADDR_MASK & ~(HUGE_PAGE - 1);
+    flags = e & KEEP_BITS;
+    for (i = 0; i < ENTRIES; i++) {
+        pttbl[i] = (base + (uint64_t)i * PAGE) | flags | BRIGHT_PTE_PRESENT;
+    }
+    pdtbl[index_at(va, 21)] = pt | BRIGHT_PTE_WRITE | BRIGHT_PTE_PRESENT;
+    t->tables++;
+    return BRIGHT_PAGING_OK;
+}
+
+int bright_paging_unmap(BrightPageTables *t, uint64_t va)
+{
+    uint64_t pdpt;
+    uint64_t pd;
+    uint64_t pt;
+    uint64_t *tbl;
+    int rc;
+
+    if ((va & (PAGE - 1)) != 0) return BRIGHT_PAGING_EINVAL;
+
+    rc = split_huge(t, va);
+    if (rc != BRIGHT_PAGING_OK) return rc;
+
+    rc = child_table(t, t->root_phys, index_at(va, 39), 0, &pdpt);
+    if (rc != BRIGHT_PAGING_OK) return rc;
+    rc = child_table(t, pdpt, index_at(va, 30), 0, &pd);
+    if (rc != BRIGHT_PAGING_OK) return rc;
+    rc = child_table(t, pd, index_at(va, 21), 0, &pt);
+    if (rc != BRIGHT_PAGING_OK) return rc;
+
+    tbl = table_at(t, pt);
+    if (!(tbl[index_at(va, 12)] & BRIGHT_PTE_PRESENT)) return BRIGHT_PAGING_EUNMAPPED;
+    tbl[index_at(va, 12)] = 0;
     return BRIGHT_PAGING_OK;
 }

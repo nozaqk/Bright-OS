@@ -12,6 +12,8 @@
 
 #define BRIGHT_PTE_PRESENT   (1ULL << 0)
 #define BRIGHT_PTE_WRITE     (1ULL << 1)
+#define BRIGHT_PTE_PWT       (1ULL << 3)
+#define BRIGHT_PTE_PCD       (1ULL << 4)  /* cache disable, for MMIO */
 #define BRIGHT_PTE_HUGE      (1ULL << 7)  /* PS: 2 MiB page at the PD level */
 #define BRIGHT_PTE_NX        (1ULL << 63)
 
@@ -43,5 +45,11 @@ int bright_paging_map(BrightPageTables *t, uint64_t va, uint64_t pa, uint64_t le
 
 /* Software walk. Returns the physical address and the WRITE/NX flags of the mapping. */
 int bright_paging_translate(const BrightPageTables *t, uint64_t va, uint64_t *pa, uint64_t *flags);
+
+/*
+ * Removes the 4 KiB mapping at va. A 2 MiB page covering va is split into 512
+ * 4 KiB pages with the same permissions first. Used for stack guard pages.
+ */
+int bright_paging_unmap(BrightPageTables *t, uint64_t va);
 
 #endif

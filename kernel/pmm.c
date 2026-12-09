@@ -170,6 +170,37 @@ int bright_pmm_alloc_frame(BrightPmm *p, uint64_t *out_phys)
     return BRIGHT_PMM_ENOMEM;
 }
 
+int bright_pmm_alloc_contig(BrightPmm *p, uint64_t n, uint64_t *out_phys)
+{
+    uint64_t i;
+    uint64_t j;
+    uint64_t run = 0;
+    uint64_t start = 0;
+
+    if (n == 0 || p->free_frames < n) {
+        return BRIGHT_PMM_ENOMEM;
+    }
+    for (i = 0; i < p->span_frames; i++) {
+        if (bit_get(p->bits, i)) {
+            run = 0;
+            continue;
+        }
+        if (run == 0) {
+            start = i;
+        }
+        run++;
+        if (run == n) {
+            for (j = start; j < start + n; j++) {
+                bit_set(p->bits, j);
+            }
+            p->free_frames -= n;
+            *out_phys = start * FRAME;
+            return BRIGHT_PMM_OK;
+        }
+    }
+    return BRIGHT_PMM_ENOMEM;
+}
+
 int bright_pmm_free_frame(BrightPmm *p, uint64_t phys)
 {
     uint64_t f;

@@ -1,9 +1,10 @@
 /*
- * Bright Kernel 0.0.3 — memory foundation: frame allocator (stage 3, ADR 0002)
- * and kernel-owned page tables with W^X (ADR 0003, pending review).
+ * Bright Kernel 0.0.4 — frame allocator (stage 3, ADR 0002), kernel-owned page
+ * tables with W^X (ADR 0003), and LAPIC timer, IRQ dispatch and round-robin
+ * threads (stage 4, ADR 0004).
  *
- * Not implemented: heap, interrupts beyond CPU exceptions, scheduler, drivers,
- * higher-half kernel, user mode.
+ * Not implemented: heap, drivers beyond the LAPIC and PIT, higher-half kernel,
+ * user mode, IST stacks for double faults.
  */
 
 #include <stddef.h>
@@ -16,9 +17,12 @@
 #include "../common/version.h"
 #include "arch.h"
 #include "exceptions.h"
+#include "gdt.h"
 #include "kprint.h"
+#include "lapic.h"
 #include "paging.h"
 #include "pmm.h"
+#include "sched.h"
 
 _Static_assert(__builtin_offsetof(BrightBootInfo, stack_top) == BRIGHT_KERNEL_STACK_OFFSET,
                "BrightBootInfo.stack_top offset must match entry.S");
@@ -109,8 +113,8 @@ static void map_or_die(BrightPageTables *t, uint64_t va, uint64_t pa, uint64_t l
 }
 
 /*
- * Identity-maps every normalized range as RW NX, except the kernel image,
- * which is mapped section by section below.
+ * Identity-maps every RAM range (not reserved or bad) as RW NX, except the
+ * kernel image, which is mapped section by section below.
  */
 static void map_memory_map(BrightPageTables *t, const BrightMemRange *r, size_t n,
                            uint64_t img_start, uint64_t img_end)
@@ -122,6 +126,10 @@ static void map_memory_map(BrightPageTables *t, const BrightMemRange *r, size_t 
         uint64_t start = r[i].base;
         uint64_t end = r[i].base + r[i].length;
 
+        /* Firmware and MMIO are not identity-mapped as RAM; device pages are mapped on demand. */
+        if (r[i].type == BRIGHT_MEM_RESERVED || r[i].type == BRIGHT_MEM_BAD) {
+            continue;
+        }
         if (start < img_end && end > img_start) {
             if (start < img_start) map_or_die(t, start, start, img_start - start, flags);
             if (end > img_end) map_or_die(t, img_end, img_end, end - img_end, flags);
@@ -150,6 +158,15 @@ __attribute__((noreturn)) void kmain(const BrightBootInfo *info)
     long tested;
     size_t n;
     int rc;
+    uint64_t lapic_base;
+    uint64_t idtr_frame;
+    uint32_t counts_10ms;
+    uint32_t tick_counts;
+    uint64_t t0;
+    uint64_t elapsed;
+    uint64_t spins;
+    size_t thread_a;
+    size_t thread_b;
 
     bright_serial_init();
     kputs("Bright OS ");
@@ -255,11 +272,14 @@ __attribute__((noreturn)) void kmain(const BrightBootInfo *info)
     write_msr(BRIGHT_MSR_EFER, read_msr(BRIGHT_MSR_EFER) | BRIGHT_EFER_NXE);
     write_cr0(read_cr0() | BRIGHT_CR0_WP);
 
+    /* Kernel-owned GDT: the firmware's GDT lives in memory the kernel does not map. */
+    bright_gdt_install();
+
     /* Exception handlers, so a fault is reported instead of a silent reset. */
-    if (pmm_alloc_cb(&pmm, &idt_frame) != 0) {
-        kpanic("no frame for IDT");
+    if (pmm_alloc_cb(&pmm, &idt_frame) != 0 || pmm_alloc_cb(&pmm, &idtr_frame) != 0) {
+        kpanic("no frames for IDT");
     }
-    bright_exceptions_install(idt_frame);
+    bright_exceptions_install(idt_frame, idtr_frame);
 
     /* Kernel-owned page tables. */
     if (bright_paging_init(&pt, pmm_alloc_cb, identity_to_ptr, &pmm) != BRIGHT_PAGING_OK) {
@@ -271,6 +291,14 @@ __attribute__((noreturn)) void kmain(const BrightBootInfo *info)
                BRIGHT_PTE_NX);                                                          /* rodata: R NX */
     map_or_die(&pt, img_rodata_end, img_rodata_end, img_end - img_rodata_end,
                BRIGHT_PTE_WRITE | BRIGHT_PTE_NX);                                       /* data: RW NX */
+
+    /* Local APIC registers: one uncached page (ADR 0004). */
+    lapic_base = lapic_base_address();
+    if (lapic_base == 0 || (lapic_base & (PAGE - 1)) != 0) {
+        kpanic("LAPIC base address invalid");
+    }
+    map_or_die(&pt, lapic_base, lapic_base, PAGE,
+               BRIGHT_PTE_WRITE | BRIGHT_PTE_NX | BRIGHT_PTE_PCD | BRIGHT_PTE_PWT);
 
     write_cr3(pt.root_phys);
 
@@ -308,11 +336,62 @@ __attribute__((noreturn)) void kmain(const BrightBootInfo *info)
     }
     kputs("paging: read/write check PASS\n");
 
-    /* Fault test: a supervisor write to kernel text must raise a page fault.
-     * exception_dispatch prints the final lines and halts. */
-    {
-        volatile uint8_t *text = (volatile uint8_t *)(uintptr_t)img_start;
-        *text = 0;
+    /* Timer: mask the legacy PIC, enable the LAPIC, calibrate against the PIT. */
+    lapic_mask_legacy_pic();
+    lapic_enable(lapic_base);
+    counts_10ms = lapic_calibrate_10ms(lapic_base);
+    if (counts_10ms < 100) {
+        kpanic("LAPIC timer calibration too small");
     }
-    kpanic("write to kernel text did not fault");
+    tick_counts = counts_10ms / 10; /* 1 ms period */
+    kputs("lapic: timer calibrated, ");
+    kput_dec(counts_10ms);
+    kputs(" counts per 10 ms, base ");
+    kput_hex(lapic_base);
+    kputs("\n");
+
+    /* Scheduler: thread 0 is this boot context, thread 1 idles, then two counters. */
+    sched_init(&pt, &pmm, lapic_base);
+    thread_a = sched_spawn(sched_thread_a);
+    thread_b = sched_spawn(sched_thread_b);
+    kputs("sched: threads ready (");
+    kput_dec(g_kstate.count);
+    kputs(")\n");
+
+    lapic_start_periodic(lapic_base, tick_counts);
+    __asm__ volatile("sti" : : : "memory");
+
+    /* Sleep test: sched_sleep(50) must wait for at least 50 timer ticks. */
+    t0 = g_kstate.ticks;
+    sched_sleep(50);
+    elapsed = g_kstate.ticks - t0;
+    if (elapsed < 50) {
+        kpanic("sched: sleep returned early");
+    }
+    kputs("sched: sleep 50 ticks PASS (elapsed ");
+    kput_dec(elapsed);
+    kputs(" ticks)\n");
+
+    /* Round robin: both counter threads must run while this thread yields. */
+    for (spins = 0; g_kstate.counters[0] == 0 || g_kstate.counters[1] == 0; spins++) {
+        if (spins > 100000000ULL) {
+            kpanic("sched: counter threads did not both run");
+        }
+        sched_yield();
+    }
+    kputs("sched: round robin PASS (threads ");
+    kput_dec(thread_a);
+    kputs(" and ");
+    kput_dec(thread_b);
+    kputs(", counts ");
+    kput_dec(g_kstate.counters[0]);
+    kputs(" and ");
+    kput_dec(g_kstate.counters[1]);
+    kputs(")\n");
+    kputs("timer: ");
+    kput_dec(g_kstate.ticks);
+    kputs(" ticks at 1 kHz\n");
+
+    /* Final test: a write to a thread's guard page must fault, and the handler halts. */
+    sched_fault_guard(thread_a);
 }

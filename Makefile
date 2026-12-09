@@ -1,9 +1,9 @@
-# Bright OS 0.0.3 build (UEFI boot, physical memory, kernel page tables).
+# Bright OS 0.0.4 build (UEFI boot, physical memory, page tables, interrupts, scheduling).
 # Host build tools only. See docs/adr/0001-toolchain-for-milestone-0.0.1.md
 # and docs/adr/0002-physical-memory-management.md.
 #
 #   make          build build/BOOTX64.EFI and build/KERNEL.BIN
-#   make unit     build and run host unit tests (memmap, pmm)
+#   make unit     build and run host unit tests (memmap, pmm, paging, scheduler core)
 #   make test     unit tests, then boot in QEMU+OVMF and check the serial log
 #   make clean
 #
@@ -66,7 +66,9 @@ $(BUILD)/kernel/memmap.o: common/memmap.c common/memmap.h
 
 KERNEL_OBJ_FILES := $(BUILD)/kernel/entry.o $(BUILD)/kernel/kmain.o $(BUILD)/kernel/pmm.o \
 		$(BUILD)/kernel/paging.o $(BUILD)/kernel/kprint.o $(BUILD)/kernel/exceptions.o \
-		$(BUILD)/kernel/exceptions_asm.o $(BUILD)/kernel/memmap.o
+		$(BUILD)/kernel/exceptions_asm.o $(BUILD)/kernel/memmap.o \
+		$(BUILD)/kernel/lapic.o $(BUILD)/kernel/irq.o $(BUILD)/kernel/sched.o \
+		$(BUILD)/kernel/sched_core.o $(BUILD)/kernel/gdt.o
 
 $(BUILD)/kernel/exceptions_asm.o: kernel/exceptions.S
 	@mkdir -p $(dir $@)
@@ -80,10 +82,10 @@ $(BUILD)/KERNEL.BIN: $(BUILD)/kernel.elf
 
 # --- Host unit tests (not part of the kernel image) --------------------------
 
-$(BUILD)/unit: tests/unit/test_main.c common/memmap.c kernel/pmm.c kernel/paging.c common/memmap.h kernel/pmm.h kernel/paging.h
+$(BUILD)/unit: tests/unit/test_main.c common/memmap.c kernel/pmm.c kernel/paging.c kernel/sched_core.c common/memmap.h kernel/pmm.h kernel/paging.h kernel/sched_core.h
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -O1 -g -I. -o $@ \
-		tests/unit/test_main.c common/memmap.c kernel/pmm.c kernel/paging.c
+		tests/unit/test_main.c common/memmap.c kernel/pmm.c kernel/paging.c kernel/sched_core.c
 
 unit: $(BUILD)/unit
 	./$(BUILD)/unit
