@@ -4,17 +4,21 @@
 #include "kprint.h"
 #include "sched.h"
 
-/* Symbols from kernel.ld: the kernel text section bounds. */
-extern char __image_start[];
-extern char __text_end[];
-
 extern const uint64_t exc_table[BRIGHT_EXCEPTION_VECTORS];
 extern const uint64_t irq_table[BRIGHT_IDT_VECTORS - BRIGHT_EXCEPTION_VECTORS];
 
-#define GATE_TYPE_INTERRUPT 0x8E  /* present, DPL 0, 64-bit interrupt gate */
-#define PF_VECTOR           14
-#define PF_ERR_PRESENT      (1ULL << 0)
-#define PF_ERR_WRITE        (1ULL << 1)
+#define GATE_TYPE_INTERRUPT      0x8E  /* present, DPL 0, 64-bit interrupt gate */
+#define GATE_TYPE_USER_INTERRUPT 0xEE  /* present, DPL 3: callable from ring 3 */
+#define PF_VECTOR                14
+#define PF_ERR_PRESENT           (1ULL << 0)
+#define PF_ERR_WRITE             (1ULL << 1)
+#define RPL_MASK                 3ULL
+
+/* Saved-frame indices (exceptions.S): 15 registers, then vector, error, rip, cs. */
+#define FRAME_VECTOR 15
+#define FRAME_ERROR  16
+#define FRAME_RIP    17
+#define FRAME_CS     18
 
 struct idt_gate {
     uint16_t offset_low;
@@ -35,27 +39,44 @@ _Static_assert(sizeof(struct idt_gate) == 16, "IDT gate must be 16 bytes");
 _Static_assert(BRIGHT_IDT_VECTORS * sizeof(struct idt_gate) == 4096, "IDT must fill one frame");
 
 /*
- * Called from exc_common with the frame described in exceptions.S. Never returns.
- * The only recovered fault is the guard-page write test (ADR 0004): a supervisor
- * write to a not-present page inside the guard range of a thread stack.
+ * Called from exc_common with the saved frame. Returns the frame to resume when a
+ * ring-3 process faulted (that process is ended and another thread runs). Kernel
+ * faults never return: the guard-page test halts, anything else panics.
  */
-__attribute__((noreturn)) void exception_dispatch(uint64_t *frame)
+uint64_t *exception_dispatch(uint64_t *frame)
 {
-    uint64_t vector = frame[0];
-    uint64_t error = frame[1];
-    uint64_t rip = frame[2];
+    uint64_t vector = frame[FRAME_VECTOR];
+    uint64_t error = frame[FRAME_ERROR];
+    uint64_t rip = frame[FRAME_RIP];
+    uint64_t cs = frame[FRAME_CS];
     uint64_t cr2 = read_cr2();
+    int from_user = (cs & RPL_MASK) == RPL_MASK;
 
-    if (vector == PF_VECTOR && !(error & PF_ERR_PRESENT) && (error & PF_ERR_WRITE) &&
-        g_kstate.guard_lo != 0 && cr2 >= g_kstate.guard_lo && cr2 < g_kstate.guard_hi) {
+    /* The guard-page test (ADR 0004): a supervisor write to a not-present guard page. */
+    if (!from_user && vector == PF_VECTOR && !(error & PF_ERR_PRESENT) &&
+        (error & PF_ERR_WRITE) && g_kstate.guard_lo != 0 &&
+        cr2 >= g_kstate.guard_lo && cr2 < g_kstate.guard_hi) {
         kputs("paging: write to guard page faulted at ");
         kput_hex(cr2);
         kputs(" (error ");
         kput_hex(error);
         kputs(")\n");
         kputs("paging: guard page fault PASS\n");
-        kputs("controlled halt: milestone 0.0.4 complete\n");
+        kputs("controlled halt: milestone 0.0.5 complete\n");
         halt_forever();
+    }
+
+    if (from_user) {
+        kputs("process: killed by vector ");
+        kput_dec(vector);
+        kputs(" at rip ");
+        kput_hex(rip);
+        kputs(", cr2 ");
+        kput_hex(cr2);
+        kputs(", error ");
+        kput_hex(error);
+        kputs("\n");
+        return sched_exit_current(frame);
     }
 
     kputs("exception: vector ");
@@ -89,6 +110,8 @@ void bright_exceptions_install(uint64_t idt_phys, uint64_t idtr_phys)
         idt[i].offset_high = (uint32_t)(handler >> 32);
         idt[i].reserved = 0;
     }
+    idt[BRIGHT_SYSCALL_VECTOR].type_attr = GATE_TYPE_USER_INTERRUPT;
+
     idtr->limit = (uint16_t)(BRIGHT_IDT_VECTORS * sizeof(struct idt_gate) - 1);
     idtr->base = idt_phys;
     __asm__ volatile("lidt %0" : : "m"(*idtr));

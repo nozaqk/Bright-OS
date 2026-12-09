@@ -21,6 +21,7 @@
 #include "kprint.h"
 #include "lapic.h"
 #include "paging.h"
+#include "user.h"
 #include "pmm.h"
 #include "sched.h"
 
@@ -274,6 +275,7 @@ __attribute__((noreturn)) void kmain(const BrightBootInfo *info)
 
     /* Kernel-owned GDT: the firmware's GDT lives in memory the kernel does not map. */
     bright_gdt_install();
+    kputs("gdt: kernel and user segments, TSS loaded\n");
 
     /* Exception handlers, so a fault is reported instead of a silent reset. */
     if (pmm_alloc_cb(&pmm, &idt_frame) != 0 || pmm_alloc_cb(&pmm, &idtr_frame) != 0) {
@@ -391,6 +393,22 @@ __attribute__((noreturn)) void kmain(const BrightBootInfo *info)
     kputs("timer: ");
     kput_dec(g_kstate.ticks);
     kputs(" ticks at 1 kHz\n");
+
+    /* Processes (ADR 0005). The first writes through SYS_WRITE and exits. The second
+     * writes to kernel text from ring 3 and must be killed by a page fault. */
+    {
+        size_t proc_a = user_spawn(user_prog_hello, user_prog_hello_len);
+        size_t proc_b = user_spawn(user_prog_fault, user_prog_fault_len);
+
+        for (spins = 0; sched_thread_state(proc_a) != SCHED_STATE_EXITED ||
+                        sched_thread_state(proc_b) != SCHED_STATE_EXITED; spins++) {
+            if (spins > 100000000ULL) {
+                kpanic("user: processes did not finish");
+            }
+            sched_yield();
+        }
+        kputs("user: processes finished\n");
+    }
 
     /* Final test: a write to a thread's guard page must fault, and the handler halts. */
     sched_fault_guard(thread_a);

@@ -18,6 +18,7 @@ struct sched_thread {
     uint64_t sp;          /* saved interrupt frame pointer */
     uint64_t wake_tick;   /* valid while SLEEPING */
     uint64_t guard;       /* unmapped guard page address, 0 if none */
+    uint64_t kstack_top;  /* kernel stack top, loaded into TSS rsp0 on switch */
     uint32_t state;
     uint32_t reserved;
 };

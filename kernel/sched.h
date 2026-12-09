@@ -2,8 +2,8 @@
 #define BRIGHT_SCHED_H
 
 /*
- * Kernel scheduler state and entry points (ADR 0004). The state lives in one
- * .data object with a non-zero magic, because the kernel must not use .bss.
+ * Kernel scheduler state and entry points (ADR 0004, ADR 0005). The state lives
+ * in one .data object with a non-zero magic, because the kernel must not use .bss.
  */
 
 #include <stddef.h>
@@ -14,7 +14,7 @@
 #include "sched_core.h"
 
 #define SCHED_MAX_THREADS 8
-#define SCHED_STACK_FRAMES 4        /* 16 KiB usable stack */
+#define SCHED_STACK_FRAMES 4        /* 16 KiB usable kernel stack */
 #define SCHED_GUARD_FRAMES 1        /* unmapped page below the stack */
 #define KSTATE_MAGIC 0x4B53544154450001ULL
 
@@ -37,8 +37,14 @@ extern struct kstate g_kstate;
 /* Sets up the scheduler. Thread 0 is the caller (boot context); thread 1 is idle. */
 void sched_init(BrightPageTables *pt, BrightPmm *pmm, uint64_t lapic_base);
 
-/* Creates a READY thread that starts at entry() and never returns (it must call sched_exit). */
+/* Creates a READY kernel thread that starts at entry(). */
 size_t sched_spawn(void (*entry)(void));
+
+/*
+ * Creates a READY user thread (ring 3) that starts at rip with rsp as its user
+ * stack pointer. rip and rsp must lie in pages the caller has mapped for user use.
+ */
+size_t sched_spawn_user(uint64_t rip, uint64_t rsp);
 
 /* Blocks the calling thread for `ticks` timer ticks. */
 void sched_sleep(uint64_t ticks);
@@ -46,8 +52,17 @@ void sched_sleep(uint64_t ticks);
 /* Gives up the CPU to the next READY thread. */
 void sched_yield(void);
 
-/* Marks the calling thread EXITED and never returns. */
+/* Marks the calling kernel thread EXITED and never returns. */
 void sched_exit(void);
+
+/*
+ * Marks the current thread EXITED and returns the frame of the next thread to run.
+ * Used by process exit and by faults in user mode. The current frame is not resumed.
+ */
+uint64_t *sched_exit_current(uint64_t *frame);
+
+size_t sched_current(void);
+uint32_t sched_thread_state(size_t idx);
 
 /* Called from irq_dispatch. Each takes the saved frame and returns the frame to resume. */
 uint64_t *sched_on_timer(uint64_t *frame);
