@@ -1,7 +1,7 @@
 #ifndef BRIGHT_VIRTIO_H
 #define BRIGHT_VIRTIO_H
 
-/* Shared legacy virtio-pci transport (ADR 0007, ADR 0008). Polling only. */
+/* Shared legacy virtio-pci transport (ADR 0007, ADR 0008, ADR 0009). Polling only. */
 
 #include <stdint.h>
 
@@ -48,8 +48,12 @@ struct virtq {
 /* Enables I/O decoding and bus mastering for the device. Returns its I/O base, or 0 if BAR 0 is not I/O. */
 uint16_t virtio_pci_enable(const struct pci_dev *d);
 
-/* Reset, acknowledge, claim. No optional features are accepted. */
+/* Reset, acknowledge, claim, accept no optional features. */
 void virtio_device_begin(uint16_t io);
+
+/* As above, but requires every feature bit in `wanted`. Returns 0, or -1 if the device lacks one. */
+int virtio_device_begin_features(uint16_t io, uint32_t wanted);
+
 void virtio_device_ready(uint16_t io);
 void virtio_device_fail(uint16_t io);
 
@@ -58,16 +62,25 @@ int virtio_queue_setup(struct virtq *q, uint16_t io, uint16_t index);
 
 volatile struct vring_desc *virtq_desc(const struct virtq *q, uint32_t i);
 
-/* Makes descriptor chain `head` available and notifies the device. */
+/* Publishes descriptor chain `head` in the available ring without notifying the device. */
+void virtio_queue_push(struct virtq *q, uint16_t head);
+
+/* Notifies the device that the available ring has new entries. */
+void virtio_queue_kick(struct virtq *q);
+
+/* Publishes `head` and notifies the device. */
 void virtio_queue_submit(struct virtq *q, uint16_t head);
 
-/* Polls the used ring. Returns 0 and the element length, or -1 on timeout. */
+/* Takes one completed element from the used ring without blocking. Returns 1 with its id and length, or 0 if none. */
+int virtio_queue_poll(struct virtq *q, uint32_t *id, uint32_t *len);
+
+/* Polls the used ring until an element completes. Returns 0 and its length, or -1 on timeout. */
 int virtio_queue_wait(struct virtq *q, uint32_t *len);
 
 /* Allocates `bytes` of zeroed, physically contiguous DMA memory. Returns 0 or -1. */
 int virtio_dma_alloc(uint64_t bytes, uint64_t *pa);
 
-/* Reads a 32-bit or 64-bit device configuration field. */
+/* Reads a 32-bit device configuration field. */
 uint32_t virtio_config_read32(uint16_t io, uint16_t cfg_off, uint32_t field_off);
 
 /* Configuration offset for a device: 0x18 if its MSI-X capability is enabled, else 0x14. */

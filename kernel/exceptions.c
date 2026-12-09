@@ -63,7 +63,7 @@ uint64_t *exception_dispatch(uint64_t *frame)
         kput_hex(error);
         kputs(")\n");
         kputs("paging: guard page fault PASS\n");
-        kputs("controlled halt: milestone 0.0.8 complete\n");
+        kputs("controlled halt: milestone 0.0.9 complete\n");
         halt_forever();
     }
 
