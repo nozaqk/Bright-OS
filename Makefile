@@ -1,9 +1,9 @@
-# Bright OS 0.0.9 build (UEFI boot, physical memory, page tables, interrupts, scheduling, processes, IPC, services, drivers, storage).
+# Bright OS 0.0.10 build (UEFI boot, physical memory, page tables, interrupts, scheduling, processes, IPC, services, drivers, storage).
 # Host build tools only. See docs/adr/0001-toolchain-for-milestone-0.0.1.md
 # and docs/adr/0002-physical-memory-management.md.
 #
 #   make          build build/BOOTX64.EFI and build/KERNEL.BIN
-#   make unit     build and run host unit tests (memmap, pmm, paging, scheduler core, PCI, virtio layout, filesystem core, ARP)
+#   make unit     build and run host unit tests (memmap, pmm, paging, scheduler core, PCI, virtio layout, filesystem core, ARP, executable format)
 #   make test     unit tests, then boot in QEMU+OVMF and check the serial log
 #   make clean
 #
@@ -66,7 +66,8 @@ $(BUILD)/kernel/memmap.o: common/memmap.c common/memmap.h
 	$(CC) $(KERNEL_CFLAGS) -c $< -o $@
 
 # Service programs: assembled from user/*.S, linked flat at 0, embedded as read-only blobs.
-USER_BLOBS := $(BUILD)/user/logger.blob.o $(BUILD)/user/client.blob.o $(BUILD)/user/flaky.blob.o
+USER_BLOBS := $(BUILD)/user/logger.blob.o $(BUILD)/user/client.blob.o $(BUILD)/user/flaky.blob.o \
+	$(BUILD)/user/echo.blob.o $(BUILD)/user/ls.blob.o $(BUILD)/user/cat.blob.o
 
 KERNEL_OBJ_FILES := $(BUILD)/kernel/entry.o $(BUILD)/kernel/kmain.o $(BUILD)/kernel/pmm.o \
 		$(BUILD)/kernel/paging.o $(BUILD)/kernel/kprint.o $(BUILD)/kernel/exceptions.o \
@@ -80,6 +81,7 @@ KERNEL_OBJ_FILES := $(BUILD)/kernel/entry.o $(BUILD)/kernel/kmain.o $(BUILD)/ker
 		$(BUILD)/kernel/virtio_rng.o $(BUILD)/kernel/virtio_blk.o \
 		$(BUILD)/kernel/block.o $(BUILD)/kernel/fs_core.o $(BUILD)/kernel/fs.o \
 		$(BUILD)/kernel/virtio_net.o $(BUILD)/kernel/net_core.o $(BUILD)/kernel/net.o \
+		$(BUILD)/kernel/exec_core.o $(BUILD)/kernel/exec.o $(BUILD)/kernel/tools.o \
 		$(USER_BLOBS)
 
 $(BUILD)/kernel/exceptions_asm.o: kernel/exceptions.S
@@ -112,10 +114,10 @@ $(BUILD)/user/%.blob.o: $(BUILD)/user/%.bin
 
 # --- Host unit tests (not part of the kernel image) --------------------------
 
-$(BUILD)/unit: tests/unit/test_main.c common/memmap.c kernel/pmm.c kernel/paging.c kernel/sched_core.c kernel/syscall_core.c kernel/ipc_core.c kernel/pci_core.c kernel/virtio_core.c kernel/fs_core.c kernel/net_core.c common/memmap.h kernel/pmm.h kernel/paging.h kernel/sched_core.h kernel/syscall_core.h kernel/ipc_core.h kernel/pci_core.h kernel/virtio_core.h kernel/fs_core.h kernel/net_core.h
+$(BUILD)/unit: tests/unit/test_main.c common/memmap.c kernel/pmm.c kernel/paging.c kernel/sched_core.c kernel/syscall_core.c kernel/ipc_core.c kernel/pci_core.c kernel/virtio_core.c kernel/fs_core.c kernel/net_core.c kernel/exec_core.c common/memmap.h kernel/pmm.h kernel/paging.h kernel/sched_core.h kernel/syscall_core.h kernel/ipc_core.h kernel/pci_core.h kernel/virtio_core.h kernel/fs_core.h kernel/net_core.h kernel/exec_core.h
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -O1 -g -I. -o $@ \
-		tests/unit/test_main.c common/memmap.c kernel/pmm.c kernel/paging.c kernel/sched_core.c kernel/syscall_core.c kernel/ipc_core.c kernel/pci_core.c kernel/virtio_core.c kernel/fs_core.c kernel/net_core.c
+		tests/unit/test_main.c common/memmap.c kernel/pmm.c kernel/paging.c kernel/sched_core.c kernel/syscall_core.c kernel/ipc_core.c kernel/pci_core.c kernel/virtio_core.c kernel/fs_core.c kernel/net_core.c kernel/exec_core.c
 
 unit: $(BUILD)/unit
 	./$(BUILD)/unit

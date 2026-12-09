@@ -21,6 +21,15 @@ int bfs_write_uncommitted(const char *name, const uint8_t *data, uint32_t len);
 int bfs_read_file(const char *name, uint8_t *buf, uint32_t cap);
 
 int bfs_exists(const char *name);
+
+/* Size in bytes, or BFS_E_NOTFOUND. */
+int bfs_file_size(const char *name);
+
+/* Copies up to len bytes starting at offset. Returns the count (0 at end of file), or a negative BFS_E_* value. */
+int bfs_read_at(const char *name, uint32_t offset, uint8_t *buf, uint32_t len);
+
+/* Entry index (0-based, in directory order): copies its name (16 bytes) and size. Returns 1, or 0 past the end. */
+int bfs_list_entry(uint32_t index, char *name, uint32_t *size);
 uint64_t bfs_generation(void);
 
 /* Runs the storage self-test (ADR 0008 validation plan). Returns 0 on pass. Requires a mounted volume. */

@@ -64,4 +64,7 @@ size_t bfs_used_extents(const struct bfs_super *s, struct bfs_extent *out, size_
 int bfs_find_run(const struct bfs_extent *used, size_t nused, uint64_t total_sectors,
                  uint64_t need, uint64_t *start);
 
+/* Writes "NAME SIZE\n" into out. Returns the length, or 0 if it does not fit. */
+size_t bfs_format_line(const char *name, uint32_t size, char *out, size_t cap);
+
 #endif

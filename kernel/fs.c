@@ -174,6 +174,60 @@ int bfs_exists(const char *name)
     return g_fs.mounted && bfs_find(&g_fs.cur, name) >= 0;
 }
 
+int bfs_file_size(const char *name)
+{
+    int idx;
+
+    if (!g_fs.mounted) return BFS_E_ARG;
+    idx = bfs_find(&g_fs.cur, name);
+    if (idx < 0) return BFS_E_NOTFOUND;
+    return (int)g_fs.cur.files[idx].size;
+}
+
+int bfs_read_at(const char *name, uint32_t offset, uint8_t *buf, uint32_t len)
+{
+    uint8_t sec[BFS_SECTOR_SIZE];
+    uint32_t size;
+    uint32_t n;
+    uint32_t done = 0;
+    int idx;
+
+    if (!g_fs.mounted || buf == NULL) return BFS_E_ARG;
+    idx = bfs_find(&g_fs.cur, name);
+    if (idx < 0) return BFS_E_NOTFOUND;
+    size = g_fs.cur.files[idx].size;
+    if (offset >= size) return 0;
+    n = size - offset;
+    if (n > len) n = len;
+
+    while (done < n) {
+        uint32_t pos = offset + done;
+        uint32_t inoff = pos % BFS_SECTOR_SIZE;
+        uint32_t chunk = BFS_SECTOR_SIZE - inoff;
+        uint32_t k;
+
+        if (chunk > n - done) chunk = n - done;
+        if (block_read(g_fs.cur.files[idx].start + pos / BFS_SECTOR_SIZE, sec) != 0) return BFS_E_IO;
+        for (k = 0; k < chunk; k++) {
+            buf[done + k] = sec[inoff + k];
+        }
+        done += chunk;
+    }
+    return (int)n;
+}
+
+int bfs_list_entry(uint32_t index, char *name, uint32_t *size)
+{
+    uint32_t k;
+
+    if (!g_fs.mounted || name == NULL || size == NULL || index >= g_fs.cur.count) return 0;
+    for (k = 0; k < BFS_NAME_FIELD; k++) {
+        name[k] = g_fs.cur.files[index].name[k];
+    }
+    *size = g_fs.cur.files[index].size;
+    return 1;
+}
+
 uint64_t bfs_generation(void)
 {
     return g_fs.cur.generation;

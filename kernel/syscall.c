@@ -1,6 +1,8 @@
 #include "syscall.h"
 
 #include "../common/serial.h"
+#include "fs.h"
+#include "fs_core.h"
 #include "ipc.h"
 #include "kprint.h"
 #include "sched.h"
@@ -10,6 +12,7 @@
 /* Saved-frame indices: see exceptions.S (registers pushed in reverse order). */
 #define FRAME_RDI 8
 #define FRAME_RSI 9
+#define FRAME_R10 5
 #define FRAME_RDX 12
 #define FRAME_RAX 14
 
@@ -45,6 +48,69 @@ static uint64_t sys_write(uint64_t ptr, uint64_t len)
         bright_serial_putc(c);
     }
     return len;
+}
+
+/* Copies a NUL-terminated file name (at most 15 bytes) from the caller. Returns 0, 1 (fault) or 2 (invalid). */
+static int copy_user_name(uint64_t ptr, char name[BFS_NAME_FIELD])
+{
+    uint64_t lo;
+    uint64_t hi;
+    uint64_t i;
+
+    if (!user_current_window(&lo, &hi)) return 1;
+    for (i = 0; i < BFS_NAME_FIELD; i++) {
+        uint8_t c;
+
+        if (!bright_user_range_ok(ptr + i, 1, lo, hi)) return 1;
+        c = *(volatile uint8_t *)(uintptr_t)(ptr + i);
+        name[i] = (char)c;
+        if (c == 0) {
+            return bfs_name_valid(name) ? 0 : 2;
+        }
+    }
+    return 2;                          /* no terminator within the field */
+}
+
+static uint64_t sys_fs_list(uint64_t index, uint64_t buf, uint64_t cap)
+{
+    char name[BFS_NAME_FIELD];
+    char line[64];
+    uint32_t size = 0;
+    size_t n;
+    uint64_t i;
+
+    if (index > 0xFFFFFFFFu || !bfs_list_entry((uint32_t)index, name, &size)) {
+        return 0;                      /* past the last entry */
+    }
+    n = bfs_format_line(name, size, line, sizeof(line));
+    if (n == 0 || n > cap) return neg_errno(SYS_ERR_INVAL);
+    if (!caller_range_ok(buf, n)) return neg_errno(SYS_ERR_FAULT);
+    for (i = 0; i < n; i++) {
+        *(volatile uint8_t *)(uintptr_t)(buf + i) = (uint8_t)line[i];
+    }
+    return n;
+}
+
+static uint64_t sys_fs_read(uint64_t name_ptr, uint64_t offset, uint64_t buf, uint64_t len)
+{
+    char name[BFS_NAME_FIELD];
+    uint8_t chunk[SYSCALL_WRITE_MAX];
+    int r;
+    uint64_t i;
+
+    if (!caller_range_ok(buf, len)) return neg_errno(SYS_ERR_FAULT);
+    r = copy_user_name(name_ptr, name);
+    if (r == 1) return neg_errno(SYS_ERR_FAULT);
+    if (r == 2) return neg_errno(SYS_ERR_INVAL);
+    if (offset > 0xFFFFFFFFu) return 0;
+
+    r = bfs_read_at(name, (uint32_t)offset, chunk, (uint32_t)len);
+    if (r == BFS_E_NOTFOUND) return neg_errno(SYS_ERR_NOENT);
+    if (r < 0) return neg_errno(SYS_ERR_IO);
+    for (i = 0; i < (uint64_t)r; i++) {
+        *(volatile uint8_t *)(uintptr_t)(buf + i) = chunk[i];
+    }
+    return (uint64_t)r;
 }
 
 static uint64_t sys_send(uint64_t handle, uint64_t ptr, uint64_t len)
@@ -103,6 +169,12 @@ uint64_t *syscall_dispatch(uint64_t *frame)
         return user_end_current(frame, a0);
     case SYS_SEND:
         ret = sys_send(a0, a1, a2);
+        break;
+    case SYS_FS_LIST:
+        ret = sys_fs_list(a0, a1, a2);
+        break;
+    case SYS_FS_READ:
+        ret = sys_fs_read(a0, a1, a2, frame[FRAME_R10]);
         break;
     case SYS_RECV:
         if (!sys_recv(a0, a1, a2, &ret)) {

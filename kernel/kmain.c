@@ -30,6 +30,10 @@
 #include "block.h"
 #include "fs.h"
 #include "net.h"
+#include "exec.h"
+#include "sched_core.h"
+#include "tools.h"
+#include "user.h"
 #include "service.h"
 
 _Static_assert(__builtin_offsetof(BrightBootInfo, stack_top) == BRIGHT_KERNEL_STACK_OFFSET,
@@ -144,6 +148,32 @@ static void map_memory_map(BrightPageTables *t, const BrightMemRange *r, size_t 
         } else {
             map_or_die(t, start, start, end - start, flags);
         }
+    }
+}
+
+/* Runs a tool from the volume and waits for it to exit (ADR 0010). */
+static void run_tool(const char *name, const char *arg)
+{
+    int t = user_exec(name, arg);
+    uint64_t spins;
+
+    if (t == -2) {
+        kputs("exec: ");
+        kputs(name);
+        kputs(": not found\n");
+        return;
+    }
+    if (t < 0) {
+        kputs("exec: ");
+        kputs(name);
+        kputs(": failed\n");
+        return;
+    }
+    for (spins = 0; sched_thread_state((size_t)t) != SCHED_STATE_EXITED; spins++) {
+        if (spins > 100000000ULL) {
+            kpanic("tools: program did not exit");
+        }
+        sched_yield();
     }
 }
 
@@ -513,6 +543,14 @@ __attribute__((noreturn)) void kmain(const BrightBootInfo *info)
         sched_yield();
     }
     kputs("services: client delivered, flaky restart limit enforced\n");
+
+    /* Tools (ADR 0010): install BRX1 images on the volume, then run them from disk. */
+    tools_install();
+    run_tool("echo", "hello from bright");
+    run_tool("ls", NULL);
+    run_tool("cat", "alpha");
+    run_tool("cat", "missing");
+    run_tool("nosuch", NULL);
 
     /* Final test: a write to a thread's guard page must fault, and the handler halts. */
     sched_fault_guard(thread_a);
