@@ -1,13 +1,18 @@
-# Bright OS 0.0.1 build (UEFI kernel bring-up proof).
-# Host build tools only. See docs/adr/0001-toolchain-0.0.1.md.
+# Bright OS 0.0.2 build (UEFI boot + physical memory foundation).
+# Host build tools only. See docs/adr/0001-toolchain-for-milestone-0.0.1.md
+# and docs/adr/0002-physical-memory-management.md.
 #
 #   make          build build/BOOTX64.EFI and build/KERNEL.BIN
-#   make test     build, then boot in QEMU+OVMF and check the serial log
+#   make unit     build and run host unit tests (memmap, pmm)
+#   make test     unit tests, then boot in QEMU+OVMF and check the serial log
 #   make clean
+#
+# Larger memory test: QEMU_MEM=2G make test
 
 CC      ?= gcc
 LD      ?= ld
 OBJCOPY ?= objcopy
+HOSTCC  ?= gcc
 
 BUILD   := build
 EFI_INC := /usr/include/efi
@@ -17,25 +22,29 @@ EFI_LDS := $(EFI_LIB)/elf_x86_64_efi.lds
 
 BOOT_CFLAGS := -I$(EFI_INC) -I$(EFI_INC)/x86_64 -DEFI_FUNCTION_WRAPPER \
 	-ffreestanding -fno-stack-protector -fno-common -fpic -fshort-wchar \
-	-mno-red-zone -O2 -Wall -Wextra
+	-mno-red-zone -fno-tree-loop-distribute-patterns -O2 -Wall -Wextra
 
 KERNEL_CFLAGS := -ffreestanding -fno-stack-protector -fno-common -fno-pic -fno-pie \
 	-fno-asynchronous-unwind-tables -mno-red-zone -mno-sse -mno-mmx -mno-80387 \
-	-O2 -Wall -Wextra
+	-fno-tree-loop-distribute-patterns -O2 -Wall -Wextra
 
-.PHONY: all test clean
+.PHONY: all unit test clean
 
 all: $(BUILD)/BOOTX64.EFI $(BUILD)/KERNEL.BIN
 
 # --- Bright Boot (UEFI application, gnu-efi) ---------------------------------
 
-$(BUILD)/boot/%.o: boot/%.c common/bootinfo.h common/serial.h common/version.h
+$(BUILD)/boot/%.o: boot/%.c common/bootinfo.h common/memmap.h common/serial.h common/version.h
 	@mkdir -p $(dir $@)
 	$(CC) $(BOOT_CFLAGS) -c $< -o $@
 
-$(BUILD)/bootx64.so: $(BUILD)/boot/bright-boot.o
+$(BUILD)/boot/memmap.o: common/memmap.c common/memmap.h
+	@mkdir -p $(dir $@)
+	$(CC) $(BOOT_CFLAGS) -c $< -o $@
+
+$(BUILD)/bootx64.so: $(BUILD)/boot/bright-boot.o $(BUILD)/boot/memmap.o
 	$(LD) -nostdlib -znocombreloc -T $(EFI_LDS) -shared -Bsymbolic -L$(EFI_LIB) \
-		$(EFI_CRT) $< -lgnuefi -lefi -o $@
+		$(EFI_CRT) $(BUILD)/boot/bright-boot.o $(BUILD)/boot/memmap.o -lgnuefi -lefi -o $@
 
 $(BUILD)/BOOTX64.EFI: $(BUILD)/bootx64.so
 	$(OBJCOPY) -j .text -j .sdata -j .data -j .dynamic -j .dynsym -j .rel -j .rela \
@@ -43,7 +52,7 @@ $(BUILD)/BOOTX64.EFI: $(BUILD)/bootx64.so
 
 # --- Bright Kernel (freestanding x86-64) -------------------------------------
 
-$(BUILD)/kernel/%.o: kernel/%.c common/bootinfo.h common/serial.h common/version.h
+$(BUILD)/kernel/%.o: kernel/%.c common/bootinfo.h common/memmap.h common/serial.h common/version.h kernel/pmm.h
 	@mkdir -p $(dir $@)
 	$(CC) $(KERNEL_CFLAGS) -c $< -o $@
 
@@ -51,15 +60,31 @@ $(BUILD)/kernel/%.o: kernel/%.S
 	@mkdir -p $(dir $@)
 	$(CC) $(KERNEL_CFLAGS) -c $< -o $@
 
-$(BUILD)/kernel.elf: $(BUILD)/kernel/entry.o $(BUILD)/kernel/kmain.o kernel/kernel.ld
-	$(LD) -nostdlib -z noexecstack -T kernel/kernel.ld -o $@ $(BUILD)/kernel/entry.o $(BUILD)/kernel/kmain.o
+$(BUILD)/kernel/memmap.o: common/memmap.c common/memmap.h
+	@mkdir -p $(dir $@)
+	$(CC) $(KERNEL_CFLAGS) -c $< -o $@
+
+$(BUILD)/kernel.elf: $(BUILD)/kernel/entry.o $(BUILD)/kernel/kmain.o $(BUILD)/kernel/pmm.o \
+		$(BUILD)/kernel/memmap.o kernel/kernel.ld
+	$(LD) -nostdlib -z noexecstack -T kernel/kernel.ld -o $@ \
+		$(BUILD)/kernel/entry.o $(BUILD)/kernel/kmain.o $(BUILD)/kernel/pmm.o $(BUILD)/kernel/memmap.o
 
 $(BUILD)/KERNEL.BIN: $(BUILD)/kernel.elf
 	$(OBJCOPY) -O binary $< $@
 
+# --- Host unit tests (not part of the kernel image) --------------------------
+
+$(BUILD)/unit: tests/unit/test_main.c common/memmap.c kernel/pmm.c common/memmap.h kernel/pmm.h
+	@mkdir -p $(dir $@)
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -O1 -g -I. -o $@ \
+		tests/unit/test_main.c common/memmap.c kernel/pmm.c
+
+unit: $(BUILD)/unit
+	./$(BUILD)/unit
+
 # --- Test ----------------------------------------------------------------------
 
-test: all
+test: all unit
 	sh tests/qemu/run.sh
 
 clean:

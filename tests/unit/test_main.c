@@ -1,0 +1,277 @@
+/*
+ * Host unit tests for common/memmap.c and kernel/pmm.c.
+ * Built with the host compiler (make unit). Not part of the kernel image.
+ */
+
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "common/memmap.h"
+#include "kernel/pmm.h"
+
+static int checks;
+static int failures;
+
+#define CHECK(cond)                                                          \
+    do {                                                                     \
+        checks++;                                                            \
+        if (!(cond)) {                                                       \
+            failures++;                                                      \
+            fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);  \
+        }                                                                    \
+    } while (0)
+
+#define MIB(x) ((uint64_t)(x) * 1024ULL * 1024ULL)
+
+static BrightMemRange R(uint64_t base, uint64_t length, uint32_t type)
+{
+    BrightMemRange r;
+    r.base = base;
+    r.length = length;
+    r.type = type;
+    r.reserved = 0;
+    return r;
+}
+
+/* Buffers sized for normalize: work and out need 2*n+2 entries. */
+static uint64_t work_buf[64];
+static BrightMemRange out_buf[64];
+
+static size_t normalize(const BrightMemRange *in, size_t n)
+{
+    return bright_memmap_normalize(in, n, work_buf, out_buf, 64);
+}
+
+static void test_empty_map(void)
+{
+    size_t c = normalize(NULL, 0);
+    CHECK(c == 1);
+    CHECK(out_buf[0].base == 0 && out_buf[0].length == MIB(1));
+    CHECK(out_buf[0].type == BRIGHT_MEM_RESERVED);
+}
+
+static void test_low_memory_reserved(void)
+{
+    BrightMemRange in[] = { R(MIB(1), MIB(2), BRIGHT_MEM_USABLE) };
+    size_t c = normalize(in, 1);
+    CHECK(c == 2);
+    CHECK(out_buf[0].type == BRIGHT_MEM_RESERVED && out_buf[0].length == MIB(1));
+    CHECK(out_buf[1].type == BRIGHT_MEM_USABLE && out_buf[1].base == MIB(1));
+    CHECK(out_buf[1].length == MIB(2));
+    CHECK(bright_memmap_validate(out_buf, c) == 0);
+}
+
+static void test_overlap_most_restrictive_wins(void)
+{
+    /* usable [1,4) MiB with reserved [2,3) MiB inside it. */
+    BrightMemRange in[] = {
+        R(MIB(1), MIB(3), BRIGHT_MEM_USABLE),
+        R(MIB(2), MIB(1), BRIGHT_MEM_RESERVED),
+    };
+    size_t c = normalize(in, 2);
+    CHECK(c == 4);
+    CHECK(out_buf[1].type == BRIGHT_MEM_USABLE && out_buf[1].base == MIB(1) && out_buf[1].length == MIB(1));
+    CHECK(out_buf[2].type == BRIGHT_MEM_RESERVED && out_buf[2].base == MIB(2) && out_buf[2].length == MIB(1));
+    CHECK(out_buf[3].type == BRIGHT_MEM_USABLE && out_buf[3].base == MIB(3) && out_buf[3].length == MIB(1));
+    CHECK(bright_memmap_validate(out_buf, c) == 0);
+}
+
+static void test_bad_beats_usable(void)
+{
+    BrightMemRange in[] = {
+        R(MIB(4), MIB(1), BRIGHT_MEM_USABLE),
+        R(MIB(4), MIB(1), BRIGHT_MEM_BAD),
+    };
+    size_t c = normalize(in, 2);
+    CHECK(c == 2);
+    CHECK(out_buf[1].type == BRIGHT_MEM_BAD && out_buf[1].base == MIB(4));
+}
+
+static void test_unsorted_adjacent_merge(void)
+{
+    BrightMemRange in[] = {
+        R(MIB(2), MIB(1), BRIGHT_MEM_USABLE),
+        R(MIB(1), MIB(1), BRIGHT_MEM_USABLE),
+    };
+    size_t c = normalize(in, 2);
+    CHECK(c == 2);
+    CHECK(out_buf[1].base == MIB(1) && out_buf[1].length == MIB(2));
+}
+
+static void test_unaligned_inward(void)
+{
+    /* Start rounds up 100 bytes to the next page, end rounds down. */
+    BrightMemRange in[] = { R(MIB(1) + 100, MIB(1) + 100, BRIGHT_MEM_USABLE) };
+    size_t c = normalize(in, 1);
+    CHECK(c == 2);
+    CHECK(out_buf[1].base == MIB(1) + 4096);
+    CHECK(out_buf[1].base + out_buf[1].length == MIB(2));
+}
+
+static void test_zero_length_and_tiny(void)
+{
+    BrightMemRange in[] = {
+        R(MIB(5), 0, BRIGHT_MEM_USABLE),
+        R(MIB(6) + 10, 100, BRIGHT_MEM_USABLE), /* smaller than a page: dropped */
+    };
+    size_t c = normalize(in, 2);
+    CHECK(c == 1);
+}
+
+static void test_wrap_is_clamped(void)
+{
+    BrightMemRange in[] = { R(0xFFFFFFFFFFFFF000ULL, 0x2000, BRIGHT_MEM_USABLE) };
+    size_t c = normalize(in, 1);
+    CHECK(c == 1); /* only the low-memory reserved range survives */
+}
+
+static void test_capacity_and_validate(void)
+{
+    BrightMemRange in[] = { R(MIB(1), MIB(2), BRIGHT_MEM_USABLE) };
+    CHECK(bright_memmap_normalize(in, 1, work_buf, out_buf, 3) == (size_t)-1);
+
+    /* Unsorted and overlapping maps must fail validation. */
+    BrightMemRange bad[] = { R(MIB(2), MIB(1), BRIGHT_MEM_USABLE), R(MIB(1), MIB(1), BRIGHT_MEM_USABLE) };
+    CHECK(bright_memmap_validate(bad, 2) == -1);
+    CHECK(bright_memmap_validate(bad, 0) == -1);
+    BrightMemRange misaligned[] = { R(MIB(1) + 1, 4096, BRIGHT_MEM_USABLE) };
+    CHECK(bright_memmap_validate(misaligned, 1) == -1);
+    BrightMemRange badtype[] = { R(MIB(1), 4096, 0) };
+    CHECK(bright_memmap_validate(badtype, 1) == -1);
+}
+
+static void test_usable_bytes(void)
+{
+    BrightMemRange in[] = {
+        R(0, MIB(1), BRIGHT_MEM_RESERVED),
+        R(MIB(1), MIB(4), BRIGHT_MEM_USABLE),
+        R(MIB(5), MIB(1), BRIGHT_MEM_LOADER),
+    };
+    CHECK(bright_memmap_usable_bytes(in, 3) == MIB(4));
+}
+
+/* A map used by the PMM tests: usable [1,5) and [6,8) MiB, loader [5,6) MiB, low reserved. */
+static BrightMemRange pmm_map[4];
+
+static void build_pmm_map(void)
+{
+    pmm_map[0] = R(0, MIB(1), BRIGHT_MEM_RESERVED);
+    pmm_map[1] = R(MIB(1), MIB(4), BRIGHT_MEM_USABLE);
+    pmm_map[2] = R(MIB(5), MIB(1), BRIGHT_MEM_LOADER);
+    pmm_map[3] = R(MIB(6), MIB(2), BRIGHT_MEM_USABLE);
+}
+
+static int addr_is_usable(uint64_t a)
+{
+    return (a >= MIB(1) && a < MIB(5)) || (a >= MIB(6) && a < MIB(8));
+}
+
+static void test_pick_bitmap(void)
+{
+    uint64_t phys = 0;
+    build_pmm_map();
+    CHECK(bright_pmm_span_frames(pmm_map, 4) == 2048);
+    CHECK(bright_pmm_bitmap_bytes(pmm_map, 4) == 256);
+    CHECK(bright_pmm_pick_bitmap(pmm_map, 4, &phys) == 0);
+    CHECK(phys == MIB(1));
+
+    /* Span 600 MiB needs a 20 KiB bitmap, so a single 4 KiB range cannot hold it. */
+    BrightMemRange big[] = { R(MIB(1), 4096, BRIGHT_MEM_USABLE), R(MIB(9), MIB(512), BRIGHT_MEM_USABLE) };
+    CHECK(bright_pmm_bitmap_bytes(big, 2) > 4096);
+    CHECK(bright_pmm_pick_bitmap(big, 2, &phys) == 0 && phys == MIB(9));
+    BrightMemRange nofit[] = { R(MIB(1), 4096, BRIGHT_MEM_USABLE), R(MIB(600), 4096, BRIGHT_MEM_USABLE) };
+    CHECK(bright_pmm_bitmap_bytes(nofit, 2) > 4096);
+    CHECK(bright_pmm_pick_bitmap(nofit, 2, &phys) == -1);
+}
+
+static void test_pmm_alloc_all_and_errors(void)
+{
+    uint8_t bits[256];
+    uint8_t *seen = calloc(2048, 1);
+    BrightPmm p;
+    BrightPmmStats s;
+    uint64_t addr;
+    uint64_t count = 0;
+    uint64_t f;
+    int rc;
+
+    build_pmm_map();
+    CHECK(bright_pmm_init(&p, pmm_map, 4, bits, 256, MIB(1)) == BRIGHT_PMM_OK);
+    bright_pmm_stats(&p, &s);
+    CHECK(s.usable_frames == 1536);
+    CHECK(s.free_frames == 1535);      /* bitmap takes one frame */
+    CHECK(s.allocated_frames == 1);
+
+    while (bright_pmm_alloc_frame(&p, &addr) == BRIGHT_PMM_OK) {
+        f = addr / 4096;
+        CHECK(addr % 4096 == 0);
+        CHECK(addr_is_usable(addr));
+        CHECK(addr != MIB(1));          /* bitmap frame never handed out */
+        CHECK(seen[f] == 0);            /* distinct */
+        seen[f] = 1;
+        count++;
+    }
+    CHECK(count == 1535);
+    CHECK(bright_pmm_alloc_frame(&p, &addr) == BRIGHT_PMM_ENOMEM);
+
+    /* Error paths, now that everything is allocated. */
+    CHECK(bright_pmm_free_frame(&p, MIB(1)) == BRIGHT_PMM_ERESERVED);   /* bitmap */
+    CHECK(bright_pmm_free_frame(&p, MIB(5)) == BRIGHT_PMM_ERESERVED);   /* loader */
+    CHECK(bright_pmm_free_frame(&p, 0) == BRIGHT_PMM_ERESERVED);        /* low memory */
+    CHECK(bright_pmm_free_frame(&p, MIB(1) + 1) == BRIGHT_PMM_EINVAL);  /* unaligned */
+    CHECK(bright_pmm_free_frame(&p, MIB(16)) == BRIGHT_PMM_ERANGE);     /* beyond span */
+
+    /* Free one allocated frame, then free it again. */
+    f = 0;
+    while (!seen[f]) f++;
+    CHECK(bright_pmm_free_frame(&p, f * 4096) == BRIGHT_PMM_OK);
+    CHECK(bright_pmm_free_frame(&p, f * 4096) == BRIGHT_PMM_EDOUBLE_FREE);
+    bright_pmm_stats(&p, &s);
+    CHECK(s.free_frames == 1);
+    CHECK(bright_pmm_alloc_frame(&p, &addr) == BRIGHT_PMM_OK);
+    CHECK(addr == f * 4096);            /* reuse after free */
+
+    /* Self-test on a fresh allocator. */
+    free(seen);
+    memset(bits, 0, sizeof(bits));
+    CHECK(bright_pmm_init(&p, pmm_map, 4, bits, 256, MIB(1)) == BRIGHT_PMM_OK);
+    rc = (int)bright_pmm_selftest(&p);
+    CHECK(rc == 1535);
+    bright_pmm_stats(&p, &s);
+    CHECK(s.free_frames == 1535);
+}
+
+static void test_pmm_init_errors(void)
+{
+    uint8_t bits[256];
+    BrightPmm p;
+
+    build_pmm_map();
+    CHECK(bright_pmm_init(&p, pmm_map, 4, bits, 100, MIB(1)) == BRIGHT_PMM_ETOO_SMALL);
+    /* Bitmap placed in reserved memory is refused. */
+    CHECK(bright_pmm_init(&p, pmm_map, 4, bits, 256, 0) == BRIGHT_PMM_ENOBITMAP);
+    /* Bitmap that would spill past the end of its usable range is refused. */
+    CHECK(bright_pmm_init(&p, pmm_map, 4, bits, 256, MIB(5) - 4096 + 8192) == BRIGHT_PMM_ENOBITMAP);
+}
+
+int main(void)
+{
+    test_empty_map();
+    test_low_memory_reserved();
+    test_overlap_most_restrictive_wins();
+    test_bad_beats_usable();
+    test_unsorted_adjacent_merge();
+    test_unaligned_inward();
+    test_zero_length_and_tiny();
+    test_wrap_is_clamped();
+    test_capacity_and_validate();
+    test_usable_bytes();
+    test_pick_bitmap();
+    test_pmm_alloc_all_and_errors();
+    test_pmm_init_errors();
+
+    printf("unit: %d checks, %d failures\n", checks, failures);
+    return failures == 0 ? 0 : 1;
+}

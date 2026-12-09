@@ -1,36 +1,79 @@
 /*
- * Bright Boot 0.0.1 — UEFI application (milestone 0.0.1 kernel bring-up proof).
+ * Bright Boot 0.0.2 — UEFI application.
  *
- * Responsibilities (see docs/interfaces/boot-info-v1.md):
+ * Responsibilities (see docs/interfaces/boot-info-v2.md):
  *   1. Locate \BRIGHT\KERNEL.BIN on the EFI System Partition.
  *   2. Load it at BRIGHT_KERNEL_LOAD_ADDR (2 MiB physical).
  *   3. Allocate a separate kernel stack.
- *   4. Fill a versioned BrightBootInfo structure with memory-map summary.
- *   5. Exit UEFI boot services and transfer control to the kernel.
+ *   4. Build a normalized physical memory map from the firmware map.
+ *   5. Fill BrightBootInfo (layout 2), exit UEFI boot services, jump to the kernel.
  *
- * Integrity validation of the kernel image is NOT implemented in 0.0.1
- * (the spec's integrity policy is an open decision). Secure Boot is not supported.
+ * Integrity validation of the kernel image is NOT implemented (open decision).
+ * Secure Boot is not supported.
+ *
+ * All buffers for the memory map are allocated before the final GetMemoryMap,
+ * and nothing allocates between that call and ExitBootServices, so the map key
+ * stays valid.
  */
 
 #include <efi.h>
 #include <efilib.h>
 
 #include "../common/bootinfo.h"
+#include "../common/memmap.h"
 #include "../common/serial.h"
 #include "../common/version.h"
 
 #define BRIGHT_KERNEL_PATH   L"\\BRIGHT\\KERNEL.BIN"
-#define BRIGHT_PAGE_SIZE     4096ULL
 #define BRIGHT_MAX_KERNEL    (16ULL * 1024ULL * 1024ULL)
 #define BRIGHT_STACK_PAGES   (BRIGHT_KERNEL_STACK_SIZE / BRIGHT_PAGE_SIZE)
+/* Extra descriptors for allocations made after the size query. */
+#define BRIGHT_MAP_SLACK     32
 
 typedef void (__attribute__((sysv_abi)) *BrightKernelEntry)(BrightBootInfo *info);
+
+typedef struct {
+    UINTN desc_size;
+    UINTN capacity;               /* max descriptors */
+    EFI_MEMORY_DESCRIPTOR *map;   /* firmware map buffer, capacity * desc_size bytes */
+    BrightMemRange *raw;          /* capacity entries */
+    uint64_t *work;               /* 2*capacity+2 entries */
+    BrightMemRange *out;          /* 2*capacity+2 entries: normalized map */
+    UINTN out_capacity;
+} MapBuffers;
 
 static void zero_bytes(void *dst, UINTN count)
 {
     volatile uint8_t *p = (volatile uint8_t *)dst;
     while (count--) {
         *p++ = 0;
+    }
+}
+
+static UINTN align16(UINTN v)
+{
+    return (v + 15) & ~(UINTN)15;
+}
+
+/* Firmware memory type to Bright range type. Only conventional memory is allocatable. */
+static uint32_t efi_to_bright_type(UINT32 t)
+{
+    switch (t) {
+    case EfiConventionalMemory:
+        return BRIGHT_MEM_USABLE;
+    case EfiLoaderCode:
+    case EfiLoaderData:
+    case EfiBootServicesCode:   /* not reclaimed in 0.0.2: firmware may own paging data */
+    case EfiBootServicesData:
+        return BRIGHT_MEM_LOADER;
+    case EfiACPIReclaimMemory:
+        return BRIGHT_MEM_ACPI_RECLAIM;
+    case EfiACPIMemoryNVS:
+        return BRIGHT_MEM_ACPI_NVS;
+    case EfiUnusableMemory:
+        return BRIGHT_MEM_BAD;
+    default:
+        return BRIGHT_MEM_RESERVED;
     }
 }
 
@@ -87,54 +130,94 @@ static EFI_STATUS load_kernel(EFI_HANDLE image, UINT64 *size_out)
     return EFI_SUCCESS;
 }
 
-static EFI_STATUS summarize_and_exit(EFI_HANDLE image, BrightBootInfo *info)
+/* Allocates every buffer the final map pass needs. Call before the last GetMemoryMap. */
+static EFI_STATUS prepare_map_buffers(MapBuffers *b)
 {
-    UINTN map_size = 0;
-    UINTN buf_size;
-    UINTN map_key = 0;
-    UINTN desc_size = 0;
-    UINT32 desc_version = 0;
-    EFI_MEMORY_DESCRIPTOR *map = NULL;
+    UINTN size = 0;
+    UINTN key = 0;
+    UINTN desc = 0;
+    UINT32 version = 0;
+    UINTN cap;
+    UINTN out_cap;
+    UINTN total;
+    VOID *pool = NULL;
+    UINT8 *p;
     EFI_STATUS st;
-    int attempt;
 
-    st = uefi_call_wrapper(BS->GetMemoryMap, 5, &map_size, NULL, &map_key, &desc_size, &desc_version);
+    st = uefi_call_wrapper(BS->GetMemoryMap, 5, &size, NULL, &key, &desc, &version);
     if (st != EFI_BUFFER_TOO_SMALL) {
         return EFI_ERROR(st) ? st : EFI_LOAD_ERROR;
     }
+    if (desc < sizeof(EFI_MEMORY_DESCRIPTOR) || size == 0) {
+        return EFI_LOAD_ERROR;
+    }
 
-    /* Slack for descriptors added by the AllocatePool call itself. */
-    buf_size = map_size + 8 * desc_size;
-    st = uefi_call_wrapper(BS->AllocatePool, 3, EfiLoaderData, buf_size, (void **)&map);
+    cap = size / desc + BRIGHT_MAP_SLACK;
+    out_cap = 2 * cap + 2;
+    total = align16(cap * desc) + align16(cap * sizeof(BrightMemRange)) +
+            align16(out_cap * sizeof(uint64_t)) + align16(out_cap * sizeof(BrightMemRange));
+
+    st = uefi_call_wrapper(BS->AllocatePool, 3, EfiLoaderData, total, &pool);
     if (EFI_ERROR(st)) return st;
+
+    p = (UINT8 *)pool;
+    b->desc_size = desc;
+    b->capacity = cap;
+    b->map = (EFI_MEMORY_DESCRIPTOR *)p;
+    p += align16(cap * desc);
+    b->raw = (BrightMemRange *)p;
+    p += align16(cap * sizeof(BrightMemRange));
+    b->work = (uint64_t *)p;
+    p += align16(out_cap * sizeof(uint64_t));
+    b->out = (BrightMemRange *)p;
+    b->out_capacity = out_cap;
+    return EFI_SUCCESS;
+}
+
+static EFI_STATUS summarize_and_exit(EFI_HANDLE image, MapBuffers *b, BrightBootInfo *info)
+{
+    UINTN map_bytes;
+    UINTN key;
+    UINTN desc;
+    UINT32 version;
+    EFI_STATUS st;
+    int attempt;
 
     for (attempt = 0; attempt < 4; attempt++) {
         UINTN count;
         UINTN i;
         UINT64 total = 0;
-        UINT64 usable = 0;
+        size_t n_out;
 
-        map_size = buf_size;
-        st = uefi_call_wrapper(BS->GetMemoryMap, 5, &map_size, map, &map_key, &desc_size, &desc_version);
+        map_bytes = b->capacity * b->desc_size;
+        st = uefi_call_wrapper(BS->GetMemoryMap, 5, &map_bytes, b->map, &key, &desc, &version);
         if (EFI_ERROR(st)) return st;
+        if (desc != b->desc_size) return EFI_LOAD_ERROR;
 
-        count = map_size / desc_size;
+        count = map_bytes / desc;
+        if (count > b->capacity) return EFI_BUFFER_TOO_SMALL;
+
         for (i = 0; i < count; i++) {
-            EFI_MEMORY_DESCRIPTOR *d = (EFI_MEMORY_DESCRIPTOR *)((UINT8 *)map + i * desc_size);
-            UINT64 bytes = d->NumberOfPages * BRIGHT_PAGE_SIZE;
-            total += bytes;
-            if (d->Type == EfiConventionalMemory ||
-                d->Type == EfiBootServicesCode ||
-                d->Type == EfiBootServicesData) {
-                usable += bytes;
-            }
+            EFI_MEMORY_DESCRIPTOR *d = (EFI_MEMORY_DESCRIPTOR *)((UINT8 *)b->map + i * desc);
+            b->raw[i].base = d->PhysicalStart;
+            b->raw[i].length = d->NumberOfPages * BRIGHT_PAGE_SIZE;
+            b->raw[i].type = efi_to_bright_type(d->Type);
+            b->raw[i].reserved = 0;
+            total += b->raw[i].length;
         }
 
-        info->mem_total_bytes = total;
-        info->mem_usable_bytes = usable;
-        info->mem_map_entries = count;
+        n_out = bright_memmap_normalize(b->raw, count, b->work, b->out, b->out_capacity);
+        if (n_out == (size_t)-1) return EFI_BUFFER_TOO_SMALL;
+        if (bright_memmap_validate(b->out, n_out) != 0) return EFI_LOAD_ERROR;
 
-        st = uefi_call_wrapper(BS->ExitBootServices, 2, image, map_key);
+        info->mem_total_bytes = total;
+        info->mem_usable_bytes = bright_memmap_usable_bytes(b->out, n_out);
+        info->mem_map_entries = count;
+        info->ranges_addr = (uint64_t)(UINTN)b->out;
+        info->ranges_count = (uint32_t)n_out;
+        info->range_size = (uint32_t)sizeof(BrightMemRange);
+
+        st = uefi_call_wrapper(BS->ExitBootServices, 2, image, key);
         if (!EFI_ERROR(st)) {
             return EFI_SUCCESS;
         }
@@ -147,6 +230,7 @@ static EFI_STATUS summarize_and_exit(EFI_HANDLE image, BrightBootInfo *info)
 EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab)
 {
     BrightBootInfo *info = NULL;
+    MapBuffers buffers;
     EFI_PHYSICAL_ADDRESS stack_base = 0;
     UINT64 kernel_size = 0;
     EFI_STATUS st;
@@ -156,7 +240,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab)
 
     Print(L"Bright Boot %d.%d.%d\r\n", BRIGHT_OS_VERSION_MAJOR,
           BRIGHT_OS_VERSION_MINOR, BRIGHT_OS_VERSION_PATCH);
-    bright_serial_puts("Bright Boot 0.0.1: starting\n");
+    bright_serial_puts("Bright Boot 0.0.2: starting\n");
 
     st = load_kernel(image, &kernel_size);
     if (EFI_ERROR(st)) {
@@ -180,6 +264,12 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab)
         return st;
     }
 
+    st = prepare_map_buffers(&buffers);
+    if (EFI_ERROR(st)) {
+        Print(L"Bright Boot: memory map buffer allocation failed (status %x)\r\n", (UINTN)st);
+        return st;
+    }
+
     zero_bytes(info, sizeof(BrightBootInfo));
     info->magic = BRIGHT_BOOTINFO_MAGIC;
     info->layout = BRIGHT_BOOTINFO_LAYOUT;
@@ -192,7 +282,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab)
     info->stack_top = (uint64_t)stack_base + BRIGHT_KERNEL_STACK_SIZE;
 
     bright_serial_puts("Bright Boot: exiting boot services\n");
-    st = summarize_and_exit(image, info);
+    st = summarize_and_exit(image, &buffers, info);
     if (EFI_ERROR(st)) {
         /* Boot services are still active here, so Print is safe. */
         Print(L"Bright Boot: ExitBootServices failed (status %x)\r\n", (UINTN)st);

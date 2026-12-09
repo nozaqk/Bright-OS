@@ -13,7 +13,7 @@ x86-64 calling convention. Bright Boot allocates it in loader-owned memory, whic
 |---|---|---|---|
 | 0 | 8 | `magic` | `0x4252494748544231` ("BRIGHTB1") |
 | 8 | 4 | `layout` | Layout version; 1 for this document |
-| 12 | 4 | `size` | `sizeof(BrightBootInfo)`, 72 bytes for layout 1 |
+| 12 | 4 | `size` | `sizeof(BrightBootInfo)`, 80 bytes for layout 1 (corrected in 0.0.2) |
 | 16 | 4 | `os_major` | Bright OS major version of the loader |
 | 20 | 4 | `os_minor` | Bright OS minor version of the loader |
 | 24 | 4 | `os_patch` | Bright OS patch version of the loader |

@@ -1,11 +1,11 @@
 #!/bin/sh
-# Bright OS 0.0.1 QEMU boot test.
+# Bright OS 0.0.2 QEMU boot test.
 #
 # Builds the image, places BOOTX64.EFI and KERNEL.BIN on a FAT ESP, boots it under
 # OVMF in QEMU, waits for the kernel's milestone marker on the serial port, then
 # checks the serial log. The kernel halts by design, so QEMU is stopped by this script.
 #
-# Environment overrides: OVMF_CODE, OVMF_VARS_SRC, QEMU_TIMEOUT (seconds).
+# Environment overrides: OVMF_CODE, OVMF_VARS_SRC, QEMU_TIMEOUT (seconds), QEMU_MEM (default 256M).
 
 set -eu
 
@@ -13,10 +13,11 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 BUILD="$ROOT/build"
 OVMF_CODE="${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.fd}"
 OVMF_VARS_SRC="${OVMF_VARS_SRC:-/usr/share/OVMF/OVMF_VARS_4M.fd}"
-TIMEOUT="${QEMU_TIMEOUT:-90}"
+TIMEOUT="${QEMU_TIMEOUT:-120}"
+QEMU_MEM="${QEMU_MEM:-256M}"
 ESP="$BUILD/esp.img"
 LOG="$BUILD/qemu-serial.log"
-DONE_MARKER="controlled halt: milestone 0.0.1 complete"
+DONE_MARKER="controlled halt: milestone 0.0.2 complete"
 
 for tool in qemu-system-x86_64 mformat mmd mcopy dd make grep; do
     if ! command -v "$tool" >/dev/null 2>&1; then
@@ -40,7 +41,7 @@ mcopy -i "$ESP" "$BUILD/KERNEL.BIN" ::/BRIGHT/KERNEL.BIN
 cp "$OVMF_VARS_SRC" "$BUILD/OVMF_VARS.fd"
 
 qemu-system-x86_64 \
-    -machine q35 -accel tcg -cpu qemu64 -m 256M -display none -no-reboot \
+    -machine q35 -accel tcg -cpu qemu64 -m "$QEMU_MEM" -display none -no-reboot \
     -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
     -drive if=pflash,format=raw,file="$BUILD/OVMF_VARS.fd" \
     -drive format=raw,file="$ESP" \
@@ -82,14 +83,17 @@ for f in "$BUILD/BOOTX64.EFI" "$BUILD/KERNEL.BIN"; do
     if [ -s "$f" ]; then echo "PASS: built $(basename "$f")"; else echo "FAIL: missing $f"; fail=1; fi
 done
 
-echo "--- boot log ($LOG)"
-check "Bright Boot 0.0.1: starting"
+echo "--- boot log ($LOG, QEMU memory $QEMU_MEM)"
+check "Bright Boot 0.0.2: starting"
 check "Bright Boot: kernel loaded at 0x200000"
-check "Bright OS 0.0.1 kernel"
-check "boot info: OK (layout 1, loader 0.0.1)"
+check "Bright OS 0.0.2 kernel"
+check "boot info: OK (layout 2, loader 0.0.2)"
 check "kernel image: loaded at 0x0000000000200000"
 check_re "cpu vendor: [A-Za-z]{12}"
 check_re "cpu brand: [^ ].*"
+check_re "memory map: [1-9][0-9]* ranges"
+check_re "frames: usable [0-9]+ MiB, free [0-9]+ MiB, bitmap [0-9]+ bytes at 0x[0-9a-f]+"
+check_re "pmm: self-test PASS \([0-9]+ frames\)"
 check_re "memory: total [0-9]+ MiB, usable [0-9]+ MiB, map entries [0-9]+"
 check "$DONE_MARKER"
 
@@ -99,7 +103,7 @@ if [ -f "$LOG" ] && grep -qF "KERNEL PANIC" "$LOG"; then
 fi
 
 if [ "$fail" -eq 0 ]; then
-    echo "RESULT: PASS (QEMU+OVMF boot, milestone 0.0.1)"
+    echo "RESULT: PASS (QEMU+OVMF boot, milestone 0.0.2, memory $QEMU_MEM)"
 else
     echo "RESULT: FAIL — see $LOG"
 fi
