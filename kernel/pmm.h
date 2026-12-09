@@ -63,6 +63,9 @@ int bright_pmm_init(BrightPmm *p, const BrightMemRange *r, size_t n,
                     uint8_t *bits, uint64_t bits_bytes, uint64_t bitmap_phys);
 
 int bright_pmm_alloc_frame(BrightPmm *p, uint64_t *out_phys);
+
+/* Allocates n physically contiguous free frames. Returns the first frame's address. */
+int bright_pmm_alloc_contig(BrightPmm *p, uint64_t n, uint64_t *out_phys);
 int bright_pmm_free_frame(BrightPmm *p, uint64_t phys);
 void bright_pmm_stats(const BrightPmm *p, BrightPmmStats *s);
 

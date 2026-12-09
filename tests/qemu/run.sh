@@ -1,5 +1,5 @@
 #!/bin/sh
-# Bright OS 0.0.3 QEMU boot test.
+# Bright OS 0.0.4 QEMU boot test.
 #
 # Builds the image, places BOOTX64.EFI and KERNEL.BIN on a FAT ESP, boots it under
 # OVMF in QEMU, waits for the kernel's milestone marker on the serial port, then
@@ -17,7 +17,7 @@ TIMEOUT="${QEMU_TIMEOUT:-120}"
 QEMU_MEM="${QEMU_MEM:-256M}"
 ESP="$BUILD/esp.img"
 LOG="$BUILD/qemu-serial.log"
-DONE_MARKER="controlled halt: milestone 0.0.3 complete"
+DONE_MARKER="controlled halt: milestone 0.0.4 complete"
 
 for tool in qemu-system-x86_64 mformat mmd mcopy dd make grep; do
     if ! command -v "$tool" >/dev/null 2>&1; then
@@ -84,10 +84,10 @@ for f in "$BUILD/BOOTX64.EFI" "$BUILD/KERNEL.BIN"; do
 done
 
 echo "--- boot log ($LOG, QEMU memory $QEMU_MEM)"
-check "Bright Boot 0.0.3: starting"
+check "Bright Boot 0.0.4: starting"
 check "Bright Boot: kernel loaded at 0x200000"
-check "Bright OS 0.0.3 kernel"
-check "boot info: OK (layout 2, loader 0.0.3)"
+check "Bright OS 0.0.4 kernel"
+check "boot info: OK (layout 2, loader 0.0.4)"
 check "kernel image: loaded at 0x0000000000200000"
 check_re "cpu vendor: [A-Za-z]{12}"
 check_re "cpu brand: [^ ].*"
@@ -96,8 +96,13 @@ check_re "frames: usable [0-9]+ MiB, free [0-9]+ MiB, bitmap [0-9]+ bytes at 0x[
 check_re "pmm: self-test PASS \([0-9]+ frames\)"
 check "paging: kernel tables active"
 check "paging: read/write check PASS"
-check "paging: write to kernel text faulted at 0x0000000000200000"
-check "paging: fault test PASS"
+check_re "lapic: timer calibrated, [0-9]+ counts per 10 ms, base 0x[0-9a-f]+"
+check "sched: threads ready (4)"
+check "sched: sleep 50 ticks PASS"
+check_re "sched: round robin PASS \\(threads 2 and 3, counts [0-9]+ and [0-9]+\\)"
+check_re "timer: [0-9]+ ticks at 1 kHz"
+check_re "paging: write to guard page faulted at 0x[0-9a-f]+ \\(error 0x0*2\\)"
+check "paging: guard page fault PASS"
 check_re "memory: total [0-9]+ MiB, usable [0-9]+ MiB, map entries [0-9]+"
 check "$DONE_MARKER"
 
@@ -107,7 +112,7 @@ if [ -f "$LOG" ] && grep -qF "KERNEL PANIC" "$LOG"; then
 fi
 
 if [ "$fail" -eq 0 ]; then
-    echo "RESULT: PASS (QEMU+OVMF boot, milestone 0.0.3, memory $QEMU_MEM)"
+    echo "RESULT: PASS (QEMU+OVMF boot, milestone 0.0.4, memory $QEMU_MEM)"
 else
     echo "RESULT: FAIL — see $LOG"
 fi

@@ -11,6 +11,7 @@
 #include "common/memmap.h"
 #include "kernel/pmm.h"
 #include "kernel/paging.h"
+#include "kernel/sched_core.h"
 
 static int checks;
 static int failures;
@@ -327,6 +328,113 @@ static void test_paging(void)
     free(arena);
 }
 
+static void test_paging_unmap_and_cache_flags(void)
+{
+    BrightPageTables t;
+    uint64_t pa = 0;
+    uint64_t fl = 0;
+
+    arena = aligned_alloc(4096, ARENA_PAGES * 4096);
+    memset(arena, 0, ARENA_PAGES * 4096);
+    arena_next = 0;
+    CHECK(bright_paging_init(&t, arena_alloc, arena_to_ptr, NULL) == 0);
+
+    /* Huge page with cache-disable, then unmap one 4 KiB page inside it. */
+    CHECK(bright_paging_map(&t, MIB(4), MIB(4), MIB(2),
+                            BRIGHT_PTE_WRITE | BRIGHT_PTE_NX | BRIGHT_PTE_PCD) == 0);
+    CHECK(bright_paging_translate(&t, MIB(4) + 4096, &pa, &fl) == 0);
+    CHECK((fl & BRIGHT_PTE_PCD) != 0 && (fl & BRIGHT_PTE_NX) != 0);
+
+    CHECK(bright_paging_unmap(&t, MIB(4) + 8192) == 0);
+    CHECK(bright_paging_translate(&t, MIB(4) + 8192, &pa, &fl) == BRIGHT_PAGING_EUNMAPPED);
+    /* Neighbours keep their mapping and permissions after the split. */
+    CHECK(bright_paging_translate(&t, MIB(4) + 4096, &pa, &fl) == 0 && pa == MIB(4) + 4096);
+    CHECK((fl & BRIGHT_PTE_PCD) != 0);
+    CHECK(bright_paging_translate(&t, MIB(4) + 12288, &pa, &fl) == 0 && pa == MIB(4) + 12288);
+
+    /* Unmapping an unmapped page and a misaligned address are refused. */
+    CHECK(bright_paging_unmap(&t, MIB(4) + 8192) == BRIGHT_PAGING_EUNMAPPED);
+    CHECK(bright_paging_unmap(&t, MIB(4) + 1) == BRIGHT_PAGING_EINVAL);
+    free(arena);
+}
+
+static void test_pmm_contig(void)
+{
+    uint8_t bits[256];
+    BrightPmm p;
+    uint64_t a = 0;
+    uint64_t b = 0;
+    uint64_t i;
+    int ok;
+
+    build_pmm_map();
+    CHECK(bright_pmm_init(&p, pmm_map, 4, bits, 256, MIB(1)) == BRIGHT_PMM_OK);
+
+    /* 5 contiguous frames inside [1,5) MiB, skipping the bitmap frame at 1 MiB. */
+    CHECK(bright_pmm_alloc_contig(&p, 5, &a) == BRIGHT_PMM_OK);
+    CHECK(a == MIB(1) + 4096);
+    ok = 1;
+    for (i = 0; i < 5; i++) {
+        if (!addr_is_usable(a + i * 4096)) ok = 0;
+    }
+    CHECK(ok);
+    CHECK(bright_pmm_alloc_contig(&p, 1, &b) == BRIGHT_PMM_OK && b >= a + 5 * 4096);
+
+    /* No run of 2000 frames exists, so the request fails and nothing is taken. */
+    {
+        BrightPmmStats before, after;
+        bright_pmm_stats(&p, &before);
+        CHECK(bright_pmm_alloc_contig(&p, 2000, &a) == BRIGHT_PMM_ENOMEM);
+        bright_pmm_stats(&p, &after);
+        CHECK(before.free_frames == after.free_frames);
+    }
+}
+
+static void test_sched_core(void)
+{
+    struct sched_thread th[4];
+    size_t i;
+    size_t cur = 0;
+
+    memset(th, 0, sizeof(th));
+    for (i = 0; i < 4; i++) th[i].state = SCHED_STATE_READY;
+
+    /* Round-robin: 0 -> 1 -> 2 -> 3 -> 0. */
+    cur = sched_core_next(th, 4, cur, 0); CHECK(cur == 1);
+    cur = sched_core_next(th, 4, cur, 0); CHECK(cur == 2);
+    cur = sched_core_next(th, 4, cur, 0); CHECK(cur == 3);
+    cur = sched_core_next(th, 4, cur, 0); CHECK(cur == 0);
+
+    /* Sleeper is skipped until its wake tick, then rejoins the rotation. */
+    th[1].state = SCHED_STATE_SLEEPING;
+    th[1].wake_tick = 10;
+    cur = 0;
+    cur = sched_core_next(th, 4, cur, 9); CHECK(cur == 2);
+    cur = sched_core_next(th, 4, cur, 10); CHECK(cur == 3);
+    cur = sched_core_next(th, 4, cur, 10); CHECK(cur == 0);
+    cur = sched_core_next(th, 4, cur, 10); CHECK(cur == 1);
+    CHECK(th[1].state == SCHED_STATE_READY);
+
+    /* Exited threads are never chosen. */
+    th[2].state = SCHED_STATE_EXITED;
+    cur = 1;
+    cur = sched_core_next(th, 4, cur, 10); CHECK(cur == 3);
+    cur = sched_core_next(th, 4, cur, 10); CHECK(cur == 0);
+    cur = sched_core_next(th, 4, cur, 10); CHECK(cur == 1);
+
+    /* Only the current thread is READY: it keeps running. */
+    th[0].state = SCHED_STATE_EXITED;
+    th[1].state = SCHED_STATE_EXITED;
+    th[3].state = SCHED_STATE_EXITED;
+    cur = 2;
+    CHECK(sched_core_next(th, 4, cur, 10) == 2);
+
+    /* Nothing READY: falls back to current. */
+    th[2].state = SCHED_STATE_SLEEPING;
+    th[2].wake_tick = 1000;
+    CHECK(sched_core_next(th, 4, 2, 10) == 2);
+}
+
 int main(void)
 {
     test_empty_map();
@@ -343,6 +451,9 @@ int main(void)
     test_pmm_alloc_all_and_errors();
     test_pmm_init_errors();
     test_paging();
+    test_paging_unmap_and_cache_flags();
+    test_pmm_contig();
+    test_sched_core();
 
     printf("unit: %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
