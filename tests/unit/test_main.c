@@ -14,6 +14,8 @@
 #include "kernel/sched_core.h"
 #include "kernel/syscall_core.h"
 #include "kernel/ipc_core.h"
+#include "kernel/pci_core.h"
+#include "kernel/virtio_core.h"
 
 static int checks;
 static int failures;
@@ -518,6 +520,31 @@ static void test_ipc_queue(void)
     CHECK(ipc_queue_pop(&q, out, 1) == IPC_Q_EMPTY);
 }
 
+static void test_pci_and_virtio_core(void)
+{
+    struct vring_layout l;
+
+    /* Configuration address: enable bit, bus 0, device 3, function 0, register 0x10. */
+    CHECK(pci_config_address(0, 3, 0, 0x10) == 0x80001810u);
+    /* Function bits and the low two register bits are masked as the spec requires. */
+    CHECK(pci_config_address(0, 0, 7, 0xFF) == 0x800007FCu);
+    CHECK(pci_config_address(0, 31, 0, 0) == 0x8000F800u);
+
+    CHECK(pci_bar_is_io(0xC001) == 1 && pci_bar_io_base(0xC001) == 0xC000);
+    CHECK(pci_bar_is_io(0xFEBF0000u) == 0);
+
+    /* Virtqueue layout: small queue, one page of descriptors and rings; used ring page-aligned. */
+    CHECK(virtio_vring_layout(8, &l) == 0);
+    CHECK(l.desc_off == 0 && l.avail_off == 128 && l.used_off == 4096 && l.total == 4166);
+    /* Queue of 256: avail ring ends after 4614 bytes, used ring starts at 8192. */
+    CHECK(virtio_vring_layout(256, &l) == 0);
+    CHECK(l.avail_off == 4096 && l.used_off == 8192 && l.total == 10246);
+    /* Invalid sizes are refused. */
+    CHECK(virtio_vring_layout(0, &l) == -1);
+    CHECK(virtio_vring_layout(3, &l) == -1);
+    CHECK(virtio_vring_layout(65536, &l) == -1);
+}
+
 int main(void)
 {
     test_empty_map();
@@ -540,6 +567,7 @@ int main(void)
     test_user_range();
     test_paging_user_bit();
     test_ipc_queue();
+    test_pci_and_virtio_core();
 
     printf("unit: %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

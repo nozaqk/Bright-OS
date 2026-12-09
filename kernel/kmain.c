@@ -24,6 +24,9 @@
 #include "user.h"
 #include "pmm.h"
 #include "sched.h"
+#include "hal.h"
+#include "pci.h"
+#include "virtio_rng.h"
 #include "service.h"
 
 _Static_assert(__builtin_offsetof(BrightBootInfo, stack_top) == BRIGHT_KERNEL_STACK_OFFSET,
@@ -338,6 +341,37 @@ __attribute__((noreturn)) void kmain(const BrightBootInfo *info)
         kpanic("could not free read/write check frame");
     }
     kputs("paging: read/write check PASS\n");
+
+    /* Devices (ADR 0007): enumerate PCI bus 0, bind drivers, run the entropy self-test. */
+    hal_init(&pmm);
+    {
+        struct pci_dev devs[PCI_MAX_DEVICES];
+        size_t nd = pci_scan(devs, PCI_MAX_DEVICES);
+        size_t i;
+
+        kputs("pci: ");
+        kput_dec(nd);
+        kputs(" functions on bus 0\n");
+        for (i = 0; i < nd; i++) {
+            kputs("pci: bus 0 dev ");
+            kput_dec(devs[i].dev);
+            kputs(" fn ");
+            kput_dec(devs[i].fn);
+            kputs(" vendor ");
+            kput_hex(devs[i].vendor);
+            kputs(" device ");
+            kput_hex(devs[i].device);
+            kputs(" class ");
+            kput_hex(devs[i].class_code);
+            kputs("\n");
+        }
+        if (hal_probe_pci(devs, nd) == 0) {
+            kpanic("no driver bound (virtio-rng expected)");
+        }
+        if (virtio_rng_selftest() != 0) {
+            kpanic("virtio-rng self-test failed");
+        }
+    }
 
     /* Timer: mask the legacy PIC, enable the LAPIC, calibrate against the PIT. */
     lapic_mask_legacy_pic();

@@ -1,4 +1,4 @@
-# Bright OS 0.0.6 build (UEFI boot, physical memory, page tables, interrupts, scheduling, processes, IPC, services).
+# Bright OS 0.0.7 build (UEFI boot, physical memory, page tables, interrupts, scheduling, processes, IPC, services, drivers).
 # Host build tools only. See docs/adr/0001-toolchain-for-milestone-0.0.1.md
 # and docs/adr/0002-physical-memory-management.md.
 #
@@ -75,6 +75,8 @@ KERNEL_OBJ_FILES := $(BUILD)/kernel/entry.o $(BUILD)/kernel/kmain.o $(BUILD)/ker
 		$(BUILD)/kernel/sched_core.o $(BUILD)/kernel/gdt.o \
 		$(BUILD)/kernel/syscall.o $(BUILD)/kernel/syscall_core.o $(BUILD)/kernel/user.o \
 		$(BUILD)/kernel/ipc.o $(BUILD)/kernel/ipc_core.o $(BUILD)/kernel/service.o \
+		$(BUILD)/kernel/pci.o $(BUILD)/kernel/pci_core.o $(BUILD)/kernel/hal.o \
+		$(BUILD)/kernel/virtio_core.o $(BUILD)/kernel/virtio_rng.o \
 		$(USER_BLOBS)
 
 $(BUILD)/kernel/exceptions_asm.o: kernel/exceptions.S
@@ -107,10 +109,10 @@ $(BUILD)/user/%.blob.o: $(BUILD)/user/%.bin
 
 # --- Host unit tests (not part of the kernel image) --------------------------
 
-$(BUILD)/unit: tests/unit/test_main.c common/memmap.c kernel/pmm.c kernel/paging.c kernel/sched_core.c kernel/syscall_core.c kernel/ipc_core.c common/memmap.h kernel/pmm.h kernel/paging.h kernel/sched_core.h kernel/syscall_core.h kernel/ipc_core.h
+$(BUILD)/unit: tests/unit/test_main.c common/memmap.c kernel/pmm.c kernel/paging.c kernel/sched_core.c kernel/syscall_core.c kernel/ipc_core.c kernel/pci_core.c kernel/virtio_core.c common/memmap.h kernel/pmm.h kernel/paging.h kernel/sched_core.h kernel/syscall_core.h kernel/ipc_core.h kernel/pci_core.h kernel/virtio_core.h
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -O1 -g -I. -o $@ \
-		tests/unit/test_main.c common/memmap.c kernel/pmm.c kernel/paging.c kernel/sched_core.c kernel/syscall_core.c kernel/ipc_core.c
+		tests/unit/test_main.c common/memmap.c kernel/pmm.c kernel/paging.c kernel/sched_core.c kernel/syscall_core.c kernel/ipc_core.c kernel/pci_core.c kernel/virtio_core.c
 
 unit: $(BUILD)/unit
 	./$(BUILD)/unit
