@@ -19,6 +19,8 @@
 #include "kernel/fs_core.h"
 #include "kernel/net_core.h"
 #include "kernel/exec_core.h"
+#include "kernel/sha256.h"
+#include "kernel/bpk_core.h"
 
 static int checks;
 static int failures;
@@ -742,6 +744,134 @@ static void test_exec_and_listing(void)
     CHECK(bfs_format_line("alpha", 23, line, 8) == 0);
 }
 
+static void hex_check(const uint8_t *d, const char *want)
+{
+    char got[65];
+    size_t k;
+
+    for (k = 0; k < 32; k++) {
+        static const char hex[] = "0123456789abcdef";
+        got[2 * k] = hex[d[k] >> 4];
+        got[2 * k + 1] = hex[d[k] & 0xF];
+    }
+    got[64] = 0;
+    CHECK(strcmp(got, want) == 0);
+}
+
+static void test_sha256_and_packages(void)
+{
+    uint8_t d[32];
+    uint8_t file[256];
+    uint8_t bad[256];
+    uint8_t payload[10] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 };
+    struct bpk_file files[2];
+    struct bpk_pkg pkg;
+    struct bpk_catalog_entry ce;
+    char line[128];
+    char pkgf[BPK_NAME_FIELD];
+    char p[BPK_NAME_FIELD], v[BPK_NAME_FIELD], f[BPK_NAME_FIELD];
+    char reg[128];
+    size_t pos;
+    size_t n;
+
+    /* SHA-256 known-answer tests (FIPS 180-4 examples). */
+    sha256((const uint8_t *)"", 0, d);
+    hex_check(d, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    sha256((const uint8_t *)"abc", 3, d);
+    hex_check(d, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    sha256((const uint8_t *)"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", 56, d);
+    hex_check(d, "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
+    {
+        struct sha256_ctx c;
+        sha256_init(&c);
+        sha256_update(&c, (const uint8_t *)"ab", 2);
+        sha256_update(&c, (const uint8_t *)"c", 1);
+        sha256_final(&c, d);
+        hex_check(d, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+
+    /* Package names and file names. */
+    CHECK(bpk_name_ok("hello") && !bpk_name_ok("") && !bpk_name_ok("a b"));
+    CHECK(bpk_package_file("hello", pkgf) == 0 && strcmp(pkgf, "hello.bpk") == 0);
+    CHECK(bpk_package_file("elevenchars", pkgf) == 0 && bpk_package_file("twelvechars!", pkgf) == -1);
+
+    /* Build, then parse. */
+    files[0].name[0] = 0;
+    strcpy(files[0].name, "hello");
+    files[0].data = payload;
+    files[0].size = 4;
+    strcpy(files[1].name, "hello.txt");
+    files[1].data = payload + 4;
+    files[1].size = 6;
+    n = bpk_build(file, sizeof(file), "hello", "1.0", files, 2);
+    CHECK(n == 80 + 20 + 4 + 20 + 6);
+    CHECK(bpk_parse(file, n, &pkg) == BPK_OK);
+    CHECK(strcmp(pkg.name, "hello") == 0 && strcmp(pkg.version, "1.0") == 0 && pkg.count == 2);
+    CHECK(strcmp(pkg.files[1].name, "hello.txt") == 0 && pkg.files[1].size == 6);
+    CHECK(pkg.files[1].data[0] == 5);
+
+    /* Rejections: payload bit flip (digest), bad magic, bad version, wrong total length, zero files. */
+    memcpy(bad, file, n);
+    bad[n - 1] ^= 1;
+    CHECK(bpk_parse(bad, n, &pkg) == BPK_E_DIGEST);
+    memcpy(bad, file, n);
+    bad[0] = 'X';
+    CHECK(bpk_parse(bad, n, &pkg) == BPK_E_FORMAT);
+    memcpy(bad, file, n);
+    bad[4] = 2;
+    CHECK(bpk_parse(bad, n, &pkg) == BPK_E_FORMAT);
+    CHECK(bpk_parse(file, n - 1, &pkg) == BPK_E_FORMAT);
+    memcpy(bad, file, n);
+    bad[40] = 0;
+    CHECK(bpk_parse(bad, n, &pkg) == BPK_E_FORMAT);
+
+    /* Duplicate file names with a correct digest are still rejected by the parser. */
+    strcpy(files[1].name, "hello");
+    n = bpk_build(file, sizeof(file), "hello", "1.0", files, 2);
+    CHECK(n != 0 && bpk_parse(file, n, &pkg) == BPK_E_FORMAT);
+    strcpy(files[1].name, "hello.txt");
+    n = bpk_build(file, sizeof(file), "hello", "1.0", files, 2);
+    CHECK(bpk_build(file, 50, "hello", "1.0", files, 2) == 0);
+
+    /* Catalogue: line round trip, lookup, absent and malformed entries. */
+    {
+        uint8_t dig[32];
+        for (pos = 0; pos < 32; pos++) dig[pos] = (uint8_t)pos;
+        n = bpk_catalog_line("hello", "1.0", dig, 130, line, sizeof(line));
+        CHECK(n > 0);
+        CHECK(bpk_catalog_find(line, n, "hello", &ce) == 0);
+        CHECK(strcmp(ce.version, "1.0") == 0 && ce.size == 130 && memcmp(ce.digest, dig, 32) == 0);
+        CHECK(bpk_catalog_find(line, n, "other", &ce) == -1);
+        CHECK(bpk_catalog_find(line, n - 1, "hello", &ce) == -1);
+        {
+            char bad_line[128];
+            memcpy(bad_line, line, n);
+            bad_line[n - 1] = ' ';
+            CHECK(bpk_catalog_find(bad_line, n, "hello", &ce) == -1);
+        }
+    }
+
+    /* Registry: iteration over valid lines, rejection of a malformed line. */
+    n = 0;
+    {
+        size_t m;
+        m = bpk_registry_line("hello", "1.0", "hello", reg + n, sizeof(reg) - n);
+        n += m;
+        m = bpk_registry_line("hello", "1.0", "hello.txt", reg + n, sizeof(reg) - n);
+        n += m;
+    }
+    CHECK(n == strlen("hello 1.0 hello\nhello 1.0 hello.txt\n"));
+    pos = 0;
+    CHECK(bpk_registry_next(reg, n, &pos, p, v, f) == 1 && strcmp(f, "hello") == 0);
+    CHECK(bpk_registry_next(reg, n, &pos, p, v, f) == 1 && strcmp(f, "hello.txt") == 0);
+    CHECK(bpk_registry_next(reg, n, &pos, p, v, f) == 0);
+    {
+        const char *bad = "hello 1.0\n";
+        pos = 0;
+        CHECK(bpk_registry_next(bad, strlen(bad), &pos, p, v, f) == -1);
+    }
+}
+
 int main(void)
 {
     test_empty_map();
@@ -768,6 +898,7 @@ int main(void)
     test_fs_core();
     test_net_core();
     test_exec_and_listing();
+    test_sha256_and_packages();
 
     printf("unit: %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

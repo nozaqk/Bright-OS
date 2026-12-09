@@ -33,6 +33,7 @@
 #include "exec.h"
 #include "sched_core.h"
 #include "tools.h"
+#include "pkg.h"
 #include "user.h"
 #include "service.h"
 
@@ -551,6 +552,24 @@ __attribute__((noreturn)) void kmain(const BrightBootInfo *info)
     run_tool("cat", "alpha");
     run_tool("cat", "missing");
     run_tool("nosuch", NULL);
+
+    /* Packages (ADR 0011): publish the repository, reject a tampered package, install, run, remove. */
+    if (repo_publish() != PKG_OK) {
+        kpanic("repo: publish failed");
+    }
+    if (pkg_selftest() != 0) {
+        kpanic("pkg: tamper test failed");
+    }
+    if (pkg_install("hello") != PKG_OK) {
+        kpanic("pkg: install failed");
+    }
+    run_tool("hello", NULL);
+    run_tool("cat", "installed");
+    run_tool("cat", "hello.txt");
+    if (pkg_remove("hello") != PKG_OK) {
+        kpanic("pkg: remove failed");
+    }
+    run_tool("hello", NULL);
 
     /* Final test: a write to a thread's guard page must fault, and the handler halts. */
     sched_fault_guard(thread_a);

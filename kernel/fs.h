@@ -3,6 +3,7 @@
 
 /* BFS filesystem: mount, format, copy-on-write commit, read (ADR 0008). */
 
+#include <stddef.h>
 #include <stdint.h>
 
 /* Formats an empty volume (generation 1) if no valid superblock exists. Returns 0 or -1. */
@@ -21,6 +22,21 @@ int bfs_write_uncommitted(const char *name, const uint8_t *data, uint32_t len);
 int bfs_read_file(const char *name, uint8_t *buf, uint32_t cap);
 
 int bfs_exists(const char *name);
+
+/* One operation in a transaction: write a file (data, len) or remove a file. Names must be unique in a transaction. */
+struct bfs_op {
+    const char *name;
+    const uint8_t *data;
+    uint32_t len;
+    int remove;
+};
+
+/*
+ * Applies all operations under one superblock commit (ADR 0011): either every change
+ * is visible after the next mount, or none is. Removals must name existing files.
+ * Returns BFS_OK or a BFS_E_* value; on error the volume is unchanged.
+ */
+int bfs_txn_commit(const struct bfs_op *ops, size_t n);
 
 /* Size in bytes, or BFS_E_NOTFOUND. */
 int bfs_file_size(const char *name);
