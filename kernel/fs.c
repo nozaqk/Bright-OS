@@ -233,6 +233,96 @@ uint64_t bfs_generation(void)
     return g_fs.cur.generation;
 }
 
+static int same_name(const char *a, const char *b)
+{
+    size_t i;
+
+    for (i = 0; i < BFS_NAME_FIELD; i++) {
+        if (a[i] != b[i]) return 0;
+        if (a[i] == 0) return 1;
+    }
+    return 1;
+}
+
+int bfs_txn_commit(const struct bfs_op *ops, size_t n)
+{
+    struct bfs_super next;
+    struct bfs_extent used[3 * BFS_MAX_FILES];
+    uint64_t starts[2 * BFS_MAX_FILES];
+    uint8_t buf[BFS_SECTOR_SIZE];
+    size_t nused;
+    size_t i;
+    size_t k;
+
+    if (!g_fs.mounted || ops == NULL || n == 0 || n > 2 * BFS_MAX_FILES) return BFS_E_ARG;
+    for (i = 0; i < n; i++) {
+        if (!bfs_name_valid(ops[i].name)) return BFS_E_ARG;
+        for (k = 0; k < i; k++) {
+            if (same_name(ops[k].name, ops[i].name)) return BFS_E_ARG;
+        }
+        if (ops[i].remove) {
+            if (bfs_find(&g_fs.cur, ops[i].name) < 0) return BFS_E_NOTFOUND;
+        } else if (ops[i].data == NULL || ops[i].len == 0) {
+            return BFS_E_ARG;
+        }
+    }
+
+    /* Place every new file in space free in the current state (old copies stay until commit). */
+    nused = bfs_used_extents(&g_fs.cur, used, BFS_MAX_FILES);
+    for (i = 0; i < n; i++) {
+        uint64_t sectors;
+
+        if (ops[i].remove) continue;
+        sectors = bfs_sectors_for(ops[i].len);
+        if (bfs_find_run(used, nused, g_fs.cur.total_sectors, sectors, &starts[i]) != BFS_OK) {
+            return BFS_E_NOSPACE;
+        }
+        used[nused].start = starts[i];
+        used[nused].end = starts[i] + sectors;
+        nused++;
+    }
+    for (i = 0; i < n; i++) {
+        if (!ops[i].remove && write_data(starts[i], ops[i].data, ops[i].len) != 0) return BFS_E_IO;
+    }
+
+    /* Apply removals, then replacements and additions, to a copy of the directory. */
+    next = g_fs.cur;
+    for (i = 0; i < n; i++) {
+        int idx;
+
+        if (!ops[i].remove) continue;
+        idx = bfs_find(&next, ops[i].name);
+        for (k = (size_t)idx; k + 1 < next.count; k++) {
+            next.files[k] = next.files[k + 1];
+        }
+        next.count--;
+    }
+    for (i = 0; i < n; i++) {
+        int idx;
+
+        if (ops[i].remove) continue;
+        idx = bfs_find(&next, ops[i].name);
+        if (idx < 0) {
+            if (next.count >= BFS_MAX_FILES) return BFS_E_FULL;
+            idx = (int)next.count;
+            next.count++;
+        }
+        for (k = 0; k < BFS_NAME_FIELD; k++) {
+            next.files[idx].name[k] = ops[i].name[k];
+            if (ops[i].name[k] == 0) break;
+        }
+        next.files[idx].size = ops[i].len;
+        next.files[idx].start = (uint32_t)starts[i];
+    }
+    next.generation = g_fs.cur.generation + 1;
+
+    bfs_super_encode(&next, buf);
+    if (block_write(next.generation % 2, buf) != 0) return BFS_E_IO;
+    g_fs.cur = next;
+    g_fs.slot = next.generation % 2;
+    return BFS_OK;
+}
+
 static int fail(const char *what)
 {
     kputs("fs: FAIL (");
