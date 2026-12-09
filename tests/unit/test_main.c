@@ -18,6 +18,7 @@
 #include "kernel/virtio_core.h"
 #include "kernel/fs_core.h"
 #include "kernel/net_core.h"
+#include "kernel/exec_core.h"
 
 static int checks;
 static int failures;
@@ -697,6 +698,50 @@ static void test_net_core(void)
     }
 }
 
+static void test_exec_and_listing(void)
+{
+    uint8_t image[4] = { 0x90, 0x90, 0xEB, 0xFE };
+    uint8_t file[32];
+    uint8_t bad[32];
+    struct brx_info info;
+    char line[32];
+    size_t n;
+
+    /* Build then parse: header fields round-trip. */
+    n = brx_build(file, sizeof(file), image, sizeof(image), 2);
+    CHECK(n == 20);
+    CHECK(file[0] == 'B' && file[1] == 'R' && file[2] == 'X' && file[3] == '1');
+    CHECK(brx_parse(file, n, &info) == 0 && info.entry == 2 && info.image_len == 4);
+
+    /* Rejections: short file, bad magic, reserved bytes, length mismatch, entry outside image. */
+    CHECK(brx_parse(file, 15, &info) == -1);
+    memcpy(bad, file, n);
+    bad[0] = 'X';
+    CHECK(brx_parse(bad, n, &info) == -1);
+    memcpy(bad, file, n);
+    bad[13] = 1;
+    CHECK(brx_parse(bad, n, &info) == -1);
+    CHECK(brx_parse(file, n - 1, &info) == -1);
+    CHECK(brx_parse(file, n + 1, &info) == -1);
+    memcpy(bad, file, n);
+    bad[4] = 4;                          /* entry == image length */
+    CHECK(brx_parse(bad, n, &info) == -1);
+
+    /* Bad images cannot be built. */
+    CHECK(brx_build(file, sizeof(file), image, 0, 0) == 0);
+    CHECK(brx_build(file, sizeof(file), image, sizeof(image), 4) == 0);
+    CHECK(brx_build(file, 10, image, sizeof(image), 0) == 0);
+
+    /* Listing line: "NAME SIZE\n", and no room means no output. */
+    n = bfs_format_line("alpha", 23, line, sizeof(line));
+    CHECK(n == 9 && memcmp(line, "alpha 23\n", 9) == 0);
+    n = bfs_format_line("x", 0, line, sizeof(line));
+    CHECK(n == 4 && memcmp(line, "x 0\n", 4) == 0);
+    n = bfs_format_line("delta", 4294967295u, line, sizeof(line));
+    CHECK(n == 17 && memcmp(line, "delta 4294967295\n", 17) == 0);
+    CHECK(bfs_format_line("alpha", 23, line, 8) == 0);
+}
+
 int main(void)
 {
     test_empty_map();
@@ -722,6 +767,7 @@ int main(void)
     test_pci_and_virtio_core();
     test_fs_core();
     test_net_core();
+    test_exec_and_listing();
 
     printf("unit: %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

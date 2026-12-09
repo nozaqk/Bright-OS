@@ -13,7 +13,7 @@
 #include "pmm.h"
 #include "sched_core.h"
 
-#define SCHED_MAX_THREADS 16
+#define SCHED_MAX_THREADS 32
 #define SCHED_FRAME_RAX   14       /* saved-frame index of rax (exceptions.S) */
 #define SCHED_STACK_FRAMES 4        /* 16 KiB usable kernel stack */
 #define SCHED_GUARD_FRAMES 1        /* unmapped page below the stack */

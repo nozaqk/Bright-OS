@@ -14,7 +14,7 @@
 #define USER_VA_BASE    0x0000400000000000ULL
 #define USER_SLOT_BYTES 0x10000ULL
 #define USER_PAGE       4096ULL
-#define USER_MAX        12
+#define USER_MAX        32
 #define USER_MAGIC      0x5553455250524F43ULL
 
 struct uproc {
@@ -61,17 +61,26 @@ const uint8_t user_prog_fault[] = {
 };
 const size_t user_prog_fault_len = sizeof(user_prog_fault);
 
-size_t user_spawn_ex(const uint8_t *code, size_t len, const int handles[USER_HANDLES], int service)
+#define USER_ARG_SLOT   256u  /* argument string at the top of the stack page */
+#define USER_ARG_PTR    8u    /* pointer to it, just below */
+#define USER_STACK_TOP_RESERVE (USER_ARG_SLOT + USER_ARG_PTR)
+
+/* Shared by every spawn path. The argument string and its pointer sit at the top of the stack page. */
+static size_t spawn(const uint8_t *code, size_t len, uint64_t entry, const int handles[USER_HANDLES],
+                    int service, const char *arg)
 {
     uint64_t code_pa;
     uint64_t stack_pa;
     uint64_t va;
+    uint64_t arg_va;
     uint8_t *page;
+    uint8_t *stk;
     size_t i;
+    size_t alen = 0;
     size_t thread;
     struct uproc *p;
 
-    if (g_user.count >= USER_MAX || len == 0 || len > USER_PAGE) {
+    if (g_user.count >= USER_MAX || len == 0 || len > USER_PAGE || entry >= len) {
         kpanic("user: cannot create process");
     }
     if (bright_pmm_alloc_frame(g_kstate.pmm, &code_pa) != BRIGHT_PMM_OK ||
@@ -92,7 +101,21 @@ size_t user_spawn_ex(const uint8_t *code, size_t len, const int handles[USER_HAN
         kpanic("user: page mapping failed");
     }
 
-    thread = sched_spawn_user(va, va + 2 * USER_PAGE);
+    stk = (uint8_t *)(uintptr_t)stack_pa;
+    if (arg != NULL) {
+        while (alen < USER_ARG_MAX && arg[alen] != 0) {
+            alen++;
+        }
+    }
+    for (i = 0; i < USER_ARG_SLOT; i++) {
+        stk[USER_PAGE - USER_ARG_SLOT + i] = (i < alen) ? (uint8_t)arg[i] : 0;
+    }
+    arg_va = va + 2 * USER_PAGE - USER_ARG_SLOT;
+    for (i = 0; i < 8; i++) {
+        stk[USER_PAGE - USER_STACK_TOP_RESERVE + i] = (uint8_t)(arg_va >> (8 * i));
+    }
+
+    thread = sched_spawn_user(va + entry, va + 2 * USER_PAGE - USER_STACK_TOP_RESERVE);
     p = &g_user.procs[g_user.count++];
     p->thread = thread;
     p->code_va = va;
@@ -101,6 +124,16 @@ size_t user_spawn_ex(const uint8_t *code, size_t len, const int handles[USER_HAN
         p->handles[i] = handles[i];
     }
     return thread;
+}
+
+size_t user_spawn_ex(const uint8_t *code, size_t len, const int handles[USER_HANDLES], int service)
+{
+    return spawn(code, len, 0, handles, service, NULL);
+}
+
+size_t user_spawn_program(const uint8_t *image, size_t len, uint32_t entry, const char *arg)
+{
+    return spawn(image, len, entry, no_handles, -1, arg);
 }
 
 size_t user_spawn(const uint8_t *code, size_t len)

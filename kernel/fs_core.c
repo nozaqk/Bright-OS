@@ -212,3 +212,33 @@ int bfs_find_run(const struct bfs_extent *used, size_t nused, uint64_t total_sec
         }
     }
 }
+
+size_t bfs_format_line(const char *name, uint32_t size, char *out, size_t cap)
+{
+    char digits[10];
+    size_t nd = 0;
+    size_t n = 0;
+    size_t i;
+
+    if (name == NULL || out == NULL) return 0;
+    do {
+        digits[nd++] = (char)('0' + size % 10);
+        size /= 10;
+    } while (size != 0 && nd < sizeof(digits));
+
+    for (i = 0; i < BFS_NAME_FIELD && name[i] != 0; i++) {
+        n++;
+    }
+    if (n == 0 || n + 1 + nd + 1 > cap) return 0;
+
+    for (i = 0; i < n; i++) {
+        out[i] = name[i];
+    }
+    out[n] = ' ';
+    n++;
+    while (nd > 0) {
+        out[n++] = digits[--nd];
+    }
+    out[n++] = '\n';
+    return n;
+}
