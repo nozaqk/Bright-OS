@@ -1,4 +1,4 @@
-# Bright OS 0.0.2 build (UEFI boot + physical memory foundation).
+# Bright OS 0.0.3 build (UEFI boot, physical memory, kernel page tables).
 # Host build tools only. See docs/adr/0001-toolchain-for-milestone-0.0.1.md
 # and docs/adr/0002-physical-memory-management.md.
 #
@@ -64,20 +64,26 @@ $(BUILD)/kernel/memmap.o: common/memmap.c common/memmap.h
 	@mkdir -p $(dir $@)
 	$(CC) $(KERNEL_CFLAGS) -c $< -o $@
 
-$(BUILD)/kernel.elf: $(BUILD)/kernel/entry.o $(BUILD)/kernel/kmain.o $(BUILD)/kernel/pmm.o \
-		$(BUILD)/kernel/memmap.o kernel/kernel.ld
-	$(LD) -nostdlib -z noexecstack -T kernel/kernel.ld -o $@ \
-		$(BUILD)/kernel/entry.o $(BUILD)/kernel/kmain.o $(BUILD)/kernel/pmm.o $(BUILD)/kernel/memmap.o
+KERNEL_OBJ_FILES := $(BUILD)/kernel/entry.o $(BUILD)/kernel/kmain.o $(BUILD)/kernel/pmm.o \
+		$(BUILD)/kernel/paging.o $(BUILD)/kernel/kprint.o $(BUILD)/kernel/exceptions.o \
+		$(BUILD)/kernel/exceptions_asm.o $(BUILD)/kernel/memmap.o
+
+$(BUILD)/kernel/exceptions_asm.o: kernel/exceptions.S
+	@mkdir -p $(dir $@)
+	$(CC) $(KERNEL_CFLAGS) -c $< -o $@
+
+$(BUILD)/kernel.elf: $(KERNEL_OBJ_FILES) kernel/kernel.ld
+	$(LD) -nostdlib -z noexecstack -T kernel/kernel.ld -o $@ $(KERNEL_OBJ_FILES)
 
 $(BUILD)/KERNEL.BIN: $(BUILD)/kernel.elf
 	$(OBJCOPY) -O binary $< $@
 
 # --- Host unit tests (not part of the kernel image) --------------------------
 
-$(BUILD)/unit: tests/unit/test_main.c common/memmap.c kernel/pmm.c common/memmap.h kernel/pmm.h
+$(BUILD)/unit: tests/unit/test_main.c common/memmap.c kernel/pmm.c kernel/paging.c common/memmap.h kernel/pmm.h kernel/paging.h
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -O1 -g -I. -o $@ \
-		tests/unit/test_main.c common/memmap.c kernel/pmm.c
+		tests/unit/test_main.c common/memmap.c kernel/pmm.c kernel/paging.c
 
 unit: $(BUILD)/unit
 	./$(BUILD)/unit
