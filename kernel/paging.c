@@ -4,7 +4,7 @@
 #define HUGE_PAGE  (2ULL * 1024ULL * 1024ULL)
 #define ADDR_MASK  0x000FFFFFFFFFF000ULL
 #define ENTRIES    512u
-#define KEEP_BITS  (BRIGHT_PTE_WRITE | BRIGHT_PTE_NX | BRIGHT_PTE_PWT | BRIGHT_PTE_PCD)
+#define KEEP_BITS  (BRIGHT_PTE_WRITE | BRIGHT_PTE_NX | BRIGHT_PTE_PWT | BRIGHT_PTE_PCD | BRIGHT_PTE_USER)
 
 static uint64_t *table_at(const BrightPageTables *t, uint64_t phys)
 {
@@ -28,7 +28,7 @@ static unsigned index_at(uint64_t va, unsigned shift)
 
 /* Returns the child table for tbl[idx], creating it if asked. Refuses to descend through a huge page. */
 static int child_table(BrightPageTables *t, uint64_t table_phys, unsigned idx, int create,
-                       uint64_t *child)
+                       uint64_t user, uint64_t *child)
 {
     uint64_t *tbl = table_at(t, table_phys);
     uint64_t e = tbl[idx];
@@ -36,6 +36,9 @@ static int child_table(BrightPageTables *t, uint64_t table_phys, unsigned idx, i
     if (e & BRIGHT_PTE_PRESENT) {
         if (e & BRIGHT_PTE_HUGE) {
             return BRIGHT_PAGING_EEXISTS;
+        }
+        if (user && !(e & BRIGHT_PTE_USER)) {
+            tbl[idx] = e | BRIGHT_PTE_USER; /* a user path needs U on every level */
         }
         *child = e & ADDR_MASK;
         return BRIGHT_PAGING_OK;
@@ -48,22 +51,23 @@ static int child_table(BrightPageTables *t, uint64_t table_phys, unsigned idx, i
     }
     zero_table(table_at(t, *child));
     /* Intermediate entries carry no NX, so leaf entries decide the permissions. */
-    tbl[idx] = *child | BRIGHT_PTE_WRITE | BRIGHT_PTE_PRESENT;
+    tbl[idx] = *child | BRIGHT_PTE_WRITE | BRIGHT_PTE_PRESENT | user;
     t->tables++;
     return BRIGHT_PAGING_OK;
 }
 
 static int map_one(BrightPageTables *t, uint64_t va, uint64_t pa, uint64_t flags, int huge)
 {
+    uint64_t user = flags & BRIGHT_PTE_USER;
     uint64_t pdpt;
     uint64_t pd;
     uint64_t pt;
     uint64_t *tbl;
     int rc;
 
-    rc = child_table(t, t->root_phys, index_at(va, 39), 1, &pdpt);
+    rc = child_table(t, t->root_phys, index_at(va, 39), 1, user, &pdpt);
     if (rc != BRIGHT_PAGING_OK) return rc;
-    rc = child_table(t, pdpt, index_at(va, 30), 1, &pd);
+    rc = child_table(t, pdpt, index_at(va, 30), 1, user, &pd);
     if (rc != BRIGHT_PAGING_OK) return rc;
 
     if (huge) {
@@ -73,7 +77,7 @@ static int map_one(BrightPageTables *t, uint64_t va, uint64_t pa, uint64_t flags
         return BRIGHT_PAGING_OK;
     }
 
-    rc = child_table(t, pd, index_at(va, 21), 1, &pt);
+    rc = child_table(t, pd, index_at(va, 21), 1, user, &pt);
     if (rc != BRIGHT_PAGING_OK) return rc;
     tbl = table_at(t, pt);
     if (tbl[index_at(va, 12)] & BRIGHT_PTE_PRESENT) return BRIGHT_PAGING_EEXISTS;
@@ -128,9 +132,9 @@ int bright_paging_translate(const BrightPageTables *t, uint64_t va, uint64_t *pa
     uint64_t *tbl;
     int rc;
 
-    rc = child_table((BrightPageTables *)t, t->root_phys, index_at(va, 39), 0, &pdpt);
+    rc = child_table((BrightPageTables *)t, t->root_phys, index_at(va, 39), 0, 0, &pdpt);
     if (rc != BRIGHT_PAGING_OK) return rc;
-    rc = child_table((BrightPageTables *)t, pdpt, index_at(va, 30), 0, &pd);
+    rc = child_table((BrightPageTables *)t, pdpt, index_at(va, 30), 0, 0, &pd);
     if (rc != BRIGHT_PAGING_OK) return rc;
 
     tbl = table_at(t, pd);
@@ -144,7 +148,7 @@ int bright_paging_translate(const BrightPageTables *t, uint64_t va, uint64_t *pa
         return BRIGHT_PAGING_OK;
     }
 
-    rc = child_table((BrightPageTables *)t, pd, index_at(va, 21), 0, &pd);
+    rc = child_table((BrightPageTables *)t, pd, index_at(va, 21), 0, 0, &pd);
     if (rc != BRIGHT_PAGING_OK) return rc;
     tbl = table_at(t, pd);
     e = tbl[index_at(va, 12)];
@@ -169,9 +173,9 @@ static int split_huge(BrightPageTables *t, uint64_t va)
     unsigned i;
     int rc;
 
-    rc = child_table(t, t->root_phys, index_at(va, 39), 0, &pdpt);
+    rc = child_table(t, t->root_phys, index_at(va, 39), 0, 0, &pdpt);
     if (rc != BRIGHT_PAGING_OK) return rc;
-    rc = child_table(t, pdpt, index_at(va, 30), 0, &pd);
+    rc = child_table(t, pdpt, index_at(va, 30), 0, 0, &pd);
     if (rc != BRIGHT_PAGING_OK) return rc;
 
     pdtbl = table_at(t, pd);
@@ -187,7 +191,7 @@ static int split_huge(BrightPageTables *t, uint64_t va)
     for (i = 0; i < ENTRIES; i++) {
         pttbl[i] = (base + (uint64_t)i * PAGE) | flags | BRIGHT_PTE_PRESENT;
     }
-    pdtbl[index_at(va, 21)] = pt | BRIGHT_PTE_WRITE | BRIGHT_PTE_PRESENT;
+    pdtbl[index_at(va, 21)] = pt | BRIGHT_PTE_WRITE | BRIGHT_PTE_PRESENT | (e & BRIGHT_PTE_USER);
     t->tables++;
     return BRIGHT_PAGING_OK;
 }
@@ -205,11 +209,11 @@ int bright_paging_unmap(BrightPageTables *t, uint64_t va)
     rc = split_huge(t, va);
     if (rc != BRIGHT_PAGING_OK) return rc;
 
-    rc = child_table(t, t->root_phys, index_at(va, 39), 0, &pdpt);
+    rc = child_table(t, t->root_phys, index_at(va, 39), 0, 0, &pdpt);
     if (rc != BRIGHT_PAGING_OK) return rc;
-    rc = child_table(t, pdpt, index_at(va, 30), 0, &pd);
+    rc = child_table(t, pdpt, index_at(va, 30), 0, 0, &pd);
     if (rc != BRIGHT_PAGING_OK) return rc;
-    rc = child_table(t, pd, index_at(va, 21), 0, &pt);
+    rc = child_table(t, pd, index_at(va, 21), 0, 0, &pt);
     if (rc != BRIGHT_PAGING_OK) return rc;
 
     tbl = table_at(t, pt);

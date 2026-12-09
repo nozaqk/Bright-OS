@@ -1,4 +1,4 @@
-# Bright OS 0.0.4 build (UEFI boot, physical memory, page tables, interrupts, scheduling).
+# Bright OS 0.0.5 build (UEFI boot, physical memory, page tables, interrupts, scheduling, processes).
 # Host build tools only. See docs/adr/0001-toolchain-for-milestone-0.0.1.md
 # and docs/adr/0002-physical-memory-management.md.
 #
@@ -68,7 +68,8 @@ KERNEL_OBJ_FILES := $(BUILD)/kernel/entry.o $(BUILD)/kernel/kmain.o $(BUILD)/ker
 		$(BUILD)/kernel/paging.o $(BUILD)/kernel/kprint.o $(BUILD)/kernel/exceptions.o \
 		$(BUILD)/kernel/exceptions_asm.o $(BUILD)/kernel/memmap.o \
 		$(BUILD)/kernel/lapic.o $(BUILD)/kernel/irq.o $(BUILD)/kernel/sched.o \
-		$(BUILD)/kernel/sched_core.o $(BUILD)/kernel/gdt.o
+		$(BUILD)/kernel/sched_core.o $(BUILD)/kernel/gdt.o \
+		$(BUILD)/kernel/syscall.o $(BUILD)/kernel/syscall_core.o $(BUILD)/kernel/user.o
 
 $(BUILD)/kernel/exceptions_asm.o: kernel/exceptions.S
 	@mkdir -p $(dir $@)
@@ -82,10 +83,10 @@ $(BUILD)/KERNEL.BIN: $(BUILD)/kernel.elf
 
 # --- Host unit tests (not part of the kernel image) --------------------------
 
-$(BUILD)/unit: tests/unit/test_main.c common/memmap.c kernel/pmm.c kernel/paging.c kernel/sched_core.c common/memmap.h kernel/pmm.h kernel/paging.h kernel/sched_core.h
+$(BUILD)/unit: tests/unit/test_main.c common/memmap.c kernel/pmm.c kernel/paging.c kernel/sched_core.c kernel/syscall_core.c common/memmap.h kernel/pmm.h kernel/paging.h kernel/sched_core.h kernel/syscall_core.h
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -O1 -g -I. -o $@ \
-		tests/unit/test_main.c common/memmap.c kernel/pmm.c kernel/paging.c kernel/sched_core.c
+		tests/unit/test_main.c common/memmap.c kernel/pmm.c kernel/paging.c kernel/sched_core.c kernel/syscall_core.c
 
 unit: $(BUILD)/unit
 	./$(BUILD)/unit

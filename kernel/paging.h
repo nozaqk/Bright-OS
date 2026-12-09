@@ -15,6 +15,7 @@
 #define BRIGHT_PTE_PWT       (1ULL << 3)
 #define BRIGHT_PTE_PCD       (1ULL << 4)  /* cache disable, for MMIO */
 #define BRIGHT_PTE_HUGE      (1ULL << 7)  /* PS: 2 MiB page at the PD level */
+#define BRIGHT_PTE_USER      (1ULL << 2)  /* user-accessible; set on every level of a user path */
 #define BRIGHT_PTE_NX        (1ULL << 63)
 
 #define BRIGHT_PAGING_OK          0

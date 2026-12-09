@@ -1,8 +1,10 @@
 /*
- * CPU exception entry stubs (vectors 0..31) for Bright Kernel 0.0.3.
- * Each stub builds the same frame for exception_dispatch(uint64_t *frame):
- *   frame[0] = vector, frame[1] = error code (0 if the CPU pushes none),
- *   frame[2] = rip, frame[3] = cs, frame[4] = rflags.
+ * CPU exception and interrupt entry stubs for Bright Kernel 0.0.5 (ADR 0004, ADR 0005).
+ * Every stub ends in exc_common or irq_common, which push the same frame:
+ *   frame[0..14] = r15 .. rax (saved registers), frame[15] = vector,
+ *   frame[16] = error code (0 if the CPU pushes none),
+ *   frame[17..21] = rip, cs, rflags, rsp, ss (pushed by the CPU).
+ * The handler returns the frame to resume, which is how a thread switch happens.
  */
 
     .section .text, "ax", @progbits
@@ -58,12 +60,42 @@ exc_\n:
     EXC_NOERR 31
 
 exc_common:
+    pushq %rax
+    pushq %rcx
+    pushq %rdx
+    pushq %rbx
+    pushq %rbp
+    pushq %rsi
+    pushq %rdi
+    pushq %r8
+    pushq %r9
+    pushq %r10
+    pushq %r11
+    pushq %r12
+    pushq %r13
+    pushq %r14
+    pushq %r15
     movq %rsp, %rdi
     andq $-16, %rsp
     call exception_dispatch
-1:  cli
-    hlt
-    jmp 1b
+    movq %rax, %rsp
+    popq %r15
+    popq %r14
+    popq %r13
+    popq %r12
+    popq %r11
+    popq %r10
+    popq %r9
+    popq %r8
+    popq %rdi
+    popq %rsi
+    popq %rbp
+    popq %rbx
+    popq %rdx
+    popq %rcx
+    popq %rax
+    addq $16, %rsp
+    iretq
 
     .size exc_common, . - exc_common
 

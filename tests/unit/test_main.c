@@ -12,6 +12,7 @@
 #include "kernel/pmm.h"
 #include "kernel/paging.h"
 #include "kernel/sched_core.h"
+#include "kernel/syscall_core.h"
 
 static int checks;
 static int failures;
@@ -435,6 +436,50 @@ static void test_sched_core(void)
     CHECK(sched_core_next(th, 4, 2, 10) == 2);
 }
 
+static void test_user_range(void)
+{
+    uint64_t lo = 0x400000000000ULL;
+    uint64_t hi = lo + 4096;
+
+    CHECK(bright_user_range_ok(lo, 24, lo, hi) == 1);
+    CHECK(bright_user_range_ok(lo, 256, lo, hi) == 1);
+    CHECK(bright_user_range_ok(hi, 0, lo, hi) == 1);      /* empty range at the end */
+    CHECK(bright_user_range_ok(lo + 4080, 24, lo, hi) == 0); /* crosses the end */
+    CHECK(bright_user_range_ok(lo - 1, 1, lo, hi) == 0);  /* before the window */
+    CHECK(bright_user_range_ok(lo, 257, lo, hi) == 0);    /* longer than SYSCALL_WRITE_MAX */
+    CHECK(bright_user_range_ok(UINT64_MAX - 2, 8, lo, hi) == 0); /* wraps around */
+    CHECK(bright_user_range_ok(lo, 8, hi, lo) == 0);      /* empty window */
+}
+
+static void test_paging_user_bit(void)
+{
+    BrightPageTables t;
+    uint64_t pa = 0;
+    uint64_t fl = 0;
+    uint64_t va = 1ULL << 46; /* the user region's PML4 slot */
+    uint64_t *root;
+
+    arena = aligned_alloc(4096, ARENA_PAGES * 4096);
+    memset(arena, 0, ARENA_PAGES * 4096);
+    arena_next = 0;
+    CHECK(bright_paging_init(&t, arena_alloc, arena_to_ptr, NULL) == 0);
+
+    /* Supervisor mapping: no user bit anywhere on its path. */
+    CHECK(bright_paging_map(&t, MIB(50), MIB(50), 4096, BRIGHT_PTE_WRITE | BRIGHT_PTE_NX) == 0);
+    CHECK(bright_paging_translate(&t, MIB(50), &pa, &fl) == 0);
+    CHECK((fl & BRIGHT_PTE_USER) == 0);
+
+    /* User mapping: read-only code, user bit on the leaf and on the PML4 entry. */
+    CHECK(bright_paging_map(&t, va, MIB(60), 4096, BRIGHT_PTE_USER) == 0);
+    CHECK(bright_paging_translate(&t, va, &pa, &fl) == 0 && pa == MIB(60));
+    CHECK((fl & BRIGHT_PTE_USER) != 0 && (fl & BRIGHT_PTE_WRITE) == 0);
+    root = (uint64_t *)(void *)arena_to_ptr(NULL, t.root_phys);
+    CHECK((root[(va >> 39) & 0x1FF] & BRIGHT_PTE_USER) != 0);
+    CHECK((root[(MIB(50) >> 39) & 0x1FF] & BRIGHT_PTE_USER) == 0);
+
+    free(arena);
+}
+
 int main(void)
 {
     test_empty_map();
@@ -454,6 +499,8 @@ int main(void)
     test_paging_unmap_and_cache_flags();
     test_pmm_contig();
     test_sched_core();
+    test_user_range();
+    test_paging_user_bit();
 
     printf("unit: %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
