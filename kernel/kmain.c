@@ -29,6 +29,7 @@
 #include "virtio_rng.h"
 #include "block.h"
 #include "fs.h"
+#include "net.h"
 #include "service.h"
 
 _Static_assert(__builtin_offsetof(BrightBootInfo, stack_top) == BRIGHT_KERNEL_STACK_OFFSET,
@@ -400,6 +401,33 @@ __attribute__((noreturn)) void kmain(const BrightBootInfo *info)
         if (bfs_selftest() != 0) {
             kpanic("fs: self-test failed");
         }
+    }
+
+    /* Network (ADR 0009): read the MAC, then resolve the gateway over ARP. */
+    {
+        uint8_t mac[6];
+        uint8_t local_ip[4] = { 10, 0, 2, 15 };
+        uint8_t gw[4] = { 10, 0, 2, 2 };
+        uint8_t gw_mac[6];
+
+        if (net_init() != 0) {
+            kpanic("no network device bound (virtio-net expected)");
+        }
+        net_mac(mac);
+        kputs("net: mac ");
+        net_print_mac(mac);
+        kputs(" ip ");
+        net_print_ip(local_ip);
+        kputs("\n");
+        if (net_resolve(gw, gw_mac) != 0) {
+            kpanic("net: gateway did not answer ARP");
+        }
+        kputs("arp: ");
+        net_print_ip(gw);
+        kputs(" is at ");
+        net_print_mac(gw_mac);
+        kputs("\n");
+        kputs("net: ARP resolution PASS\n");
     }
 
     /* Timer: mask the legacy PIC, enable the LAPIC, calibrate against the PIT. */

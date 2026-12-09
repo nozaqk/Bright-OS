@@ -17,6 +17,7 @@
 #include "kernel/pci_core.h"
 #include "kernel/virtio_core.h"
 #include "kernel/fs_core.h"
+#include "kernel/net_core.h"
 
 static int checks;
 static int failures;
@@ -621,6 +622,81 @@ static void test_fs_core(void)
     CHECK(bfs_find_run(NULL, 0, 100, 1, &st) == BFS_OK && st == 2);
 }
 
+static void test_net_core(void)
+{
+    uint8_t f[64];
+    uint8_t reply[42];
+    uint8_t my_mac[6] = { 0x52, 0x54, 0x00, 0x12, 0x34, 0x56 };
+    uint8_t gw_mac[6] = { 0x52, 0x55, 0x0A, 0x00, 0x02, 0x02 };
+    uint8_t my_ip[4] = { 10, 0, 2, 15 };
+    uint8_t gw[4] = { 10, 0, 2, 2 };
+    uint8_t mac[6];
+    struct net_arp a;
+    struct arp_cache c;
+    size_t n;
+    int i;
+
+    /* Request layout: broadcast, ethertype, ARP fields, zero target MAC. */
+    n = net_build_arp_request(f, sizeof(f), my_mac, my_ip, gw);
+    CHECK(n == 42);
+    for (i = 0; i < 6; i++) CHECK(f[i] == 0xFF);
+    CHECK(memcmp(f + 6, my_mac, 6) == 0);
+    CHECK(f[12] == 0x08 && f[13] == 0x06);
+    CHECK(f[14] == 0 && f[15] == 1 && f[16] == 0x08 && f[17] == 0 && f[18] == 6 && f[19] == 4);
+    CHECK(f[20] == 0 && f[21] == 1);
+    CHECK(memcmp(f + 22, my_mac, 6) == 0 && memcmp(f + 28, my_ip, 4) == 0);
+    for (i = 32; i < 38; i++) CHECK(f[i] == 0);
+    CHECK(memcmp(f + 38, gw, 4) == 0);
+    CHECK(net_build_arp_request(f, 41, my_mac, my_ip, gw) == 0);
+
+    /* A reply built by hand parses; malformed variants are rejected. */
+    memcpy(reply, my_mac, 6);
+    memcpy(reply + 6, gw_mac, 6);
+    reply[12] = 0x08; reply[13] = 0x06;
+    reply[14] = 0; reply[15] = 1; reply[16] = 0x08; reply[17] = 0; reply[18] = 6; reply[19] = 4;
+    reply[20] = 0; reply[21] = 2;
+    memcpy(reply + 22, gw_mac, 6);
+    memcpy(reply + 28, gw, 4);
+    memcpy(reply + 32, my_mac, 6);
+    memcpy(reply + 38, my_ip, 4);
+    CHECK(net_parse_arp(reply, 42, &a) == 0 && a.op == NET_ARP_OP_REPLY);
+    CHECK(memcmp(a.sender_mac, gw_mac, 6) == 0 && memcmp(a.sender_ip, gw, 4) == 0);
+    CHECK(memcmp(a.target_ip, my_ip, 4) == 0);
+    CHECK(net_parse_arp(reply, 41, &a) == -1);
+    reply[13] = 0x00;
+    CHECK(net_parse_arp(reply, 42, &a) == -1);
+    reply[13] = 0x06;
+    reply[15] = 6;
+    CHECK(net_parse_arp(reply, 42, &a) == -1);
+    reply[15] = 1;
+    reply[21] = 3;
+    CHECK(net_parse_arp(reply, 42, &a) == -1);
+    reply[21] = 2;
+    reply[18] = 8;
+    CHECK(net_parse_arp(reply, 42, &a) == -1);
+    reply[18] = 6;
+    CHECK(net_parse_arp(reply, 42, &a) == 0);
+
+    /* Cache: lookup, in-place update, round-robin eviction. */
+    arp_cache_init(&c);
+    CHECK(arp_cache_get(&c, gw, mac) == -1);
+    arp_cache_put(&c, gw, gw_mac);
+    CHECK(arp_cache_get(&c, gw, mac) == 0 && memcmp(mac, gw_mac, 6) == 0);
+    gw_mac[5] = 0x09;
+    arp_cache_put(&c, gw, gw_mac);
+    CHECK(arp_cache_get(&c, gw, mac) == 0 && mac[5] == 0x09);
+    CHECK(c.next == 1);
+    for (i = 1; i <= 4; i++) {
+        uint8_t ip[4] = { 10, 0, 2, (uint8_t)(10 + i) };
+        arp_cache_put(&c, ip, gw_mac);
+    }
+    CHECK(arp_cache_get(&c, gw, mac) == -1);           /* the fourth insertion after it wraps round and evicts it */
+    {
+        uint8_t last[4] = { 10, 0, 2, 14 };
+        CHECK(arp_cache_get(&c, last, mac) == 0);
+    }
+}
+
 int main(void)
 {
     test_empty_map();
@@ -645,6 +721,7 @@ int main(void)
     test_ipc_queue();
     test_pci_and_virtio_core();
     test_fs_core();
+    test_net_core();
 
     printf("unit: %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

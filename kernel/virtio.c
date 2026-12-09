@@ -5,8 +5,8 @@
 #include "pci_core.h"
 #include "pmm.h"
 
-#define SPIN_LIMIT  50000000u
-#define PAGE        4096ULL
+#define SPIN_LIMIT         50000000u
+#define PAGE               4096ULL
 #define PCI_REG_COMMAND    0x04
 #define PCI_CMD_IO         0x0001u
 #define PCI_CMD_BUS_MASTER 0x0004u
@@ -23,13 +23,29 @@ uint16_t virtio_pci_enable(const struct pci_dev *d)
     return pci_bar_io_base(d->bar[0]);
 }
 
-void virtio_device_begin(uint16_t io)
+static void reset_and_acknowledge(uint16_t io)
 {
     io_out8(io + VIRTIO_REG_STATUS, 0);
     io_out8(io + VIRTIO_REG_STATUS, VIRTIO_STATUS_ACKNOWLEDGE);
     io_out8(io + VIRTIO_REG_STATUS, VIRTIO_STATUS_ACKNOWLEDGE | VIRTIO_STATUS_DRIVER);
+}
+
+void virtio_device_begin(uint16_t io)
+{
+    reset_and_acknowledge(io);
     (void)io_in32(io + VIRTIO_REG_DEVICE_FEATURES);
     io_out32(io + VIRTIO_REG_GUEST_FEATURES, 0);
+}
+
+int virtio_device_begin_features(uint16_t io, uint32_t wanted)
+{
+    uint32_t offered;
+
+    reset_and_acknowledge(io);
+    offered = io_in32(io + VIRTIO_REG_DEVICE_FEATURES);
+    if ((offered & wanted) != wanted) return -1;
+    io_out32(io + VIRTIO_REG_GUEST_FEATURES, wanted);
+    return 0;
 }
 
 void virtio_device_ready(uint16_t io)
@@ -84,7 +100,7 @@ volatile struct vring_desc *virtq_desc(const struct virtq *q, uint32_t i)
     return (volatile struct vring_desc *)(uintptr_t)(q->pa + q->layout.desc_off + 16ULL * i);
 }
 
-void virtio_queue_submit(struct virtq *q, uint16_t head)
+void virtio_queue_push(struct virtq *q, uint16_t head)
 {
     volatile uint16_t *avail = (volatile uint16_t *)(uintptr_t)(q->pa + q->layout.avail_off);
     uint16_t slot = (uint16_t)(q->avail_idx % q->size);
@@ -94,22 +110,42 @@ void virtio_queue_submit(struct virtq *q, uint16_t head)
     __asm__ volatile("mfence" : : : "memory");
     avail[1] = q->avail_idx;         /* avail->idx */
     __asm__ volatile("mfence" : : : "memory");
+}
+
+void virtio_queue_kick(struct virtq *q)
+{
     io_out16(q->io + VIRTIO_REG_QUEUE_NOTIFY, q->index);
+}
+
+void virtio_queue_submit(struct virtq *q, uint16_t head)
+{
+    virtio_queue_push(q, head);
+    virtio_queue_kick(q);
+}
+
+int virtio_queue_poll(struct virtq *q, uint32_t *id, uint32_t *len)
+{
+    volatile uint16_t *used_idx = (volatile uint16_t *)(uintptr_t)(q->pa + q->layout.used_off + 2);
+    volatile uint32_t *used_elem = (volatile uint32_t *)(uintptr_t)(q->pa + q->layout.used_off + 4);
+    uint32_t k;
+
+    if (*used_idx == q->last_used) return 0;
+    __asm__ volatile("mfence" : : : "memory");
+    k = (uint32_t)(q->last_used % q->size);
+    q->last_used++;
+    *id = used_elem[2 * k];          /* element is {id, len} */
+    *len = used_elem[2 * k + 1];
+    return 1;
 }
 
 int virtio_queue_wait(struct virtq *q, uint32_t *len)
 {
-    volatile uint16_t *used_idx = (volatile uint16_t *)(uintptr_t)(q->pa + q->layout.used_off + 2);
-    volatile uint32_t *used_elem = (volatile uint32_t *)(uintptr_t)(q->pa + q->layout.used_off + 4);
     uint32_t spins;
-    uint32_t k;
+    uint32_t id;
 
-    for (spins = 0; *used_idx == q->last_used; spins++) {
+    for (spins = 0; !virtio_queue_poll(q, &id, len); spins++) {
         if (spins > SPIN_LIMIT) return -1;
     }
-    k = (uint32_t)((q->last_used) % q->size);
-    q->last_used++;
-    *len = used_elem[2 * k + 1];     /* element is {id, len} */
     return 0;
 }
 
