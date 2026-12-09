@@ -1,6 +1,6 @@
 # Bright System Call Interface, version 1
 
-Status: Proposed with ADR 0005. Milestone 0.0.5. Not a stable ABI.
+Status: Proposed with ADR 0005 and ADR 0006. Milestone 0.0.6. Not a stable ABI.
 
 ## Entry
 
@@ -14,20 +14,28 @@ Status: Proposed with ADR 0005. Milestone 0.0.5. Not a stable ABI.
 
 | Number | Name | Arguments | Returns |
 |---|---|---|---|
-| 1 | `SYS_WRITE` | `rdi` = user pointer, `rsi` = length (0..256) | Bytes written, or `-EFAULT` (-14) if the range is not inside the caller's code page or the length is too large. |
-| 2 | `SYS_EXIT` | `rdi` = exit status | Does not return. The process ends and the status is logged. |
+| 1 | `SYS_WRITE` | `rdi` = pointer, `rsi` = length (0..256) | Bytes written, or `-EFAULT` if the range is outside the caller's window. |
+| 2 | `SYS_EXIT` | `rdi` = exit status | Does not return. The process ends, the status is logged and its service (if any) is notified. |
+| 3 | `SYS_SEND` | `rdi` = handle, `rsi` = pointer, `rdx` = length (0..64) | Length sent. `-EBADF` for a handle not granted, `-EFAULT` for a bad range, `-EAGAIN` if the endpoint queue is full, `-EMSGSIZE` if the receiver's buffer is too small. |
+| 4 | `SYS_RECV` | `rdi` = handle, `rsi` = buffer pointer, `rdx` = buffer size (0..256) | Length received. Blocks until a message arrives. `-EBADF`, `-EFAULT`, `-EBUSY` (another receiver is waiting), or `-EMSGSIZE` (the message stays queued). |
 
 Any other number returns `-ENOSYS` (-38).
 
-## Validation rules
+## User window
 
-For `SYS_WRITE`, the range `[ptr, ptr + len)` must satisfy:
+A pointer and length are valid if `[ptr, ptr + len)` lies inside the caller's
+window: its code page followed by its stack page (8 KiB in total). The window
+grew from the code page alone in 0.0.5 to include the stack in 0.0.6, so a
+process can receive into its stack. Overflowing ranges are rejected. A length
+over 256 is rejected.
 
-1. `len <= 256`.
-2. `ptr` lies within the caller's code page.
-3. `ptr + len` does not exceed the end of that page. Overflow is rejected.
+## Handles
+
+Each process has two handles, 0 and 1. The kernel grants them at creation time
+(ADR 0006). A handle that was not granted, or one above 1, returns `-EBADF`.
 
 ## Faults
 
-A fault in user mode terminates the calling process. The kernel logs
-`process: killed by vector V at rip R, cr2 A` and continues with other threads.
+A fault in user mode terminates the calling process with status `128 + vector`.
+The kernel logs `process: killed by vector V at rip R, cr2 A, error E` and
+continues with other threads.

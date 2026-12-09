@@ -7,6 +7,8 @@
 
 #define SYS_WRITE 1
 #define SYS_EXIT  2
+#define SYS_SEND  3   /* ADR 0006 */
+#define SYS_RECV  4   /* ADR 0006 */
 
 #define SYS_ERR_FAULT 14   /* EFAULT */
 #define SYS_ERR_NOSYS 38   /* ENOSYS */

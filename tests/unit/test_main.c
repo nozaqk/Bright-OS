@@ -13,6 +13,7 @@
 #include "kernel/paging.h"
 #include "kernel/sched_core.h"
 #include "kernel/syscall_core.h"
+#include "kernel/ipc_core.h"
 
 static int checks;
 static int failures;
@@ -480,6 +481,43 @@ static void test_paging_user_bit(void)
     free(arena);
 }
 
+static void test_ipc_queue(void)
+{
+    struct ipc_queue q;
+    uint8_t m[3] = { 1, 2, 3 };
+    uint8_t out[IPC_MSG_MAX];
+    uint8_t big[IPC_MSG_MAX + 1];
+    uint32_t i;
+
+    memset(&q, 0, sizeof(q));
+    CHECK(ipc_queue_pop(&q, out, sizeof(out)) == IPC_Q_EMPTY);
+    CHECK(ipc_queue_push(&q, big, sizeof(big)) == IPC_Q_TOO_BIG);
+
+    /* A message too big for the receiver stays queued. */
+    CHECK(ipc_queue_push(&q, m, 3) == 0);
+    CHECK(ipc_queue_pop(&q, out, 2) == IPC_Q_TOO_BIG);
+    CHECK(ipc_queue_pop(&q, out, 3) == 3 && out[0] == 1 && out[2] == 3);
+    CHECK(q.count == 0);
+
+    /* Fill to the depth, then one more is refused. */
+    for (i = 0; i < IPC_QUEUE_DEPTH; i++) {
+        uint8_t tag = (uint8_t)(10 + i);
+        CHECK(ipc_queue_push(&q, &tag, 1) == 0);
+    }
+    CHECK(ipc_queue_push(&q, m, 1) == IPC_Q_FULL);
+
+    /* First in, first out, across the wrap of the ring. */
+    CHECK(ipc_queue_pop(&q, out, 1) == 1 && out[0] == 10);
+    CHECK(ipc_queue_pop(&q, out, 1) == 1 && out[0] == 11);
+    CHECK(ipc_queue_push(&q, m, 1) == 0);
+    CHECK(ipc_queue_push(&q, m, 1) == 0);
+    CHECK(ipc_queue_pop(&q, out, 1) == 1 && out[0] == 12);
+    CHECK(ipc_queue_pop(&q, out, 1) == 1 && out[0] == 13);
+    CHECK(ipc_queue_pop(&q, out, 1) == 1 && out[0] == 1);
+    CHECK(ipc_queue_pop(&q, out, 1) == 1 && out[0] == 1);
+    CHECK(ipc_queue_pop(&q, out, 1) == IPC_Q_EMPTY);
+}
+
 int main(void)
 {
     test_empty_map();
@@ -501,6 +539,7 @@ int main(void)
     test_sched_core();
     test_user_range();
     test_paging_user_bit();
+    test_ipc_queue();
 
     printf("unit: %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

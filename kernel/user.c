@@ -1,10 +1,10 @@
 #include "user.h"
 
-#include "gdt.h"
 #include "kprint.h"
 #include "paging.h"
 #include "pmm.h"
 #include "sched.h"
+#include "service.h"
 
 /*
  * User address layout (ADR 0005): slot i occupies 64 KiB at USER_VA_BASE + i * 64 KiB.
@@ -14,13 +14,14 @@
 #define USER_VA_BASE    0x0000400000000000ULL
 #define USER_SLOT_BYTES 0x10000ULL
 #define USER_PAGE       4096ULL
-#define USER_MAX        4
+#define USER_MAX        12
 #define USER_MAGIC      0x5553455250524F43ULL
 
 struct uproc {
     size_t thread;
     uint64_t code_va;
-    uint64_t stack_top;
+    int service;
+    int handles[USER_HANDLES];
 };
 
 struct ustate {
@@ -31,6 +32,8 @@ struct ustate {
 
 /* Non-zero magic keeps this in .data (the kernel must not use .bss). */
 static struct ustate g_user = { .magic = USER_MAGIC };
+
+static const int no_handles[USER_HANDLES] = { -1, -1 };
 
 /*
  * Test programs. Code is position-independent: the message sits right after the
@@ -58,7 +61,7 @@ const uint8_t user_prog_fault[] = {
 };
 const size_t user_prog_fault_len = sizeof(user_prog_fault);
 
-size_t user_spawn(const uint8_t *code, size_t len)
+size_t user_spawn_ex(const uint8_t *code, size_t len, const int handles[USER_HANDLES], int service)
 {
     uint64_t code_pa;
     uint64_t stack_pa;
@@ -93,20 +96,66 @@ size_t user_spawn(const uint8_t *code, size_t len)
     p = &g_user.procs[g_user.count++];
     p->thread = thread;
     p->code_va = va;
-    p->stack_top = va + 2 * USER_PAGE;
+    p->service = service;
+    for (i = 0; i < USER_HANDLES; i++) {
+        p->handles[i] = handles[i];
+    }
     return thread;
 }
 
-int user_current_window(uint64_t *code_lo)
+size_t user_spawn(const uint8_t *code, size_t len)
+{
+    return user_spawn_ex(code, len, no_handles, -1);
+}
+
+/* Index of the current thread's process, or -1 if it is not a user process. */
+static int current_proc(void)
 {
     size_t cur = sched_current();
     size_t i;
 
     for (i = 0; i < g_user.count; i++) {
         if (g_user.procs[i].thread == cur) {
-            *code_lo = g_user.procs[i].code_va;
-            return 1;
+            return (int)i;
         }
     }
-    return 0;
+    return -1;
+}
+
+int user_current_window(uint64_t *lo, uint64_t *hi)
+{
+    int idx = current_proc();
+
+    if (idx < 0) {
+        return 0;
+    }
+    *lo = g_user.procs[idx].code_va;
+    *hi = g_user.procs[idx].code_va + 2 * USER_PAGE; /* code and stack pages */
+    return 1;
+}
+
+int user_current_handle(uint64_t handle, size_t *endpoint)
+{
+    int idx = current_proc();
+    int ep;
+
+    if (idx < 0 || handle >= USER_HANDLES) {
+        return 0;
+    }
+    ep = g_user.procs[idx].handles[handle];
+    if (ep < 0) {
+        return 0;
+    }
+    *endpoint = (size_t)ep;
+    return 1;
+}
+
+uint64_t *user_end_current(uint64_t *frame, uint64_t status)
+{
+    int idx = current_proc();
+
+    if (idx >= 0 && g_user.procs[idx].service >= 0) {
+        service_on_exit(g_user.procs[idx].service, status); /* may restart the service */
+    }
+    return sched_exit_current(frame);
 }

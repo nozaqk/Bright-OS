@@ -13,7 +13,8 @@
 #include "pmm.h"
 #include "sched_core.h"
 
-#define SCHED_MAX_THREADS 8
+#define SCHED_MAX_THREADS 16
+#define SCHED_FRAME_RAX   14       /* saved-frame index of rax (exceptions.S) */
 #define SCHED_STACK_FRAMES 4        /* 16 KiB usable kernel stack */
 #define SCHED_GUARD_FRAMES 1        /* unmapped page below the stack */
 #define KSTATE_MAGIC 0x4B53544154450001ULL
@@ -60,6 +61,12 @@ void sched_exit(void);
  * Used by process exit and by faults in user mode. The current frame is not resumed.
  */
 uint64_t *sched_exit_current(uint64_t *frame);
+
+/* Blocks the current thread on IPC; returns the frame of the next thread to run. */
+uint64_t *sched_block_current(uint64_t *frame);
+
+/* Makes a blocked thread READY and sets its saved rax (the result of the call it is blocked in). */
+void sched_wake_with(size_t idx, uint64_t value);
 
 size_t sched_current(void);
 uint32_t sched_thread_state(size_t idx);

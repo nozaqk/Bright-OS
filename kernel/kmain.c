@@ -24,6 +24,7 @@
 #include "user.h"
 #include "pmm.h"
 #include "sched.h"
+#include "service.h"
 
 _Static_assert(__builtin_offsetof(BrightBootInfo, stack_top) == BRIGHT_KERNEL_STACK_OFFSET,
                "BrightBootInfo.stack_top offset must match entry.S");
@@ -409,6 +410,18 @@ __attribute__((noreturn)) void kmain(const BrightBootInfo *info)
         }
         kputs("user: processes finished\n");
     }
+
+    /* Services (ADR 0006): a client sends a message to a logger over IPC, and a flaky
+     * service is restarted until its limit is reached. */
+    service_start_all();
+    for (spins = 0; service_status(SVC_FLAKY) != SVC_STATUS_FAILED ||
+                    service_status(SVC_CLIENT) != SVC_STATUS_DONE; spins++) {
+        if (spins > 100000000ULL) {
+            kpanic("services did not settle");
+        }
+        sched_yield();
+    }
+    kputs("services: client delivered, flaky restart limit enforced\n");
 
     /* Final test: a write to a thread's guard page must fault, and the handler halts. */
     sched_fault_guard(thread_a);

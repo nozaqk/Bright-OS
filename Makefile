@@ -1,4 +1,4 @@
-# Bright OS 0.0.5 build (UEFI boot, physical memory, page tables, interrupts, scheduling, processes).
+# Bright OS 0.0.6 build (UEFI boot, physical memory, page tables, interrupts, scheduling, processes, IPC, services).
 # Host build tools only. See docs/adr/0001-toolchain-for-milestone-0.0.1.md
 # and docs/adr/0002-physical-memory-management.md.
 #
@@ -12,6 +12,7 @@
 CC      ?= gcc
 LD      ?= ld
 OBJCOPY ?= objcopy
+AS      ?= as
 HOSTCC  ?= gcc
 
 BUILD   := build
@@ -64,12 +65,17 @@ $(BUILD)/kernel/memmap.o: common/memmap.c common/memmap.h
 	@mkdir -p $(dir $@)
 	$(CC) $(KERNEL_CFLAGS) -c $< -o $@
 
+# Service programs: assembled from user/*.S, linked flat at 0, embedded as read-only blobs.
+USER_BLOBS := $(BUILD)/user/logger.blob.o $(BUILD)/user/client.blob.o $(BUILD)/user/flaky.blob.o
+
 KERNEL_OBJ_FILES := $(BUILD)/kernel/entry.o $(BUILD)/kernel/kmain.o $(BUILD)/kernel/pmm.o \
 		$(BUILD)/kernel/paging.o $(BUILD)/kernel/kprint.o $(BUILD)/kernel/exceptions.o \
 		$(BUILD)/kernel/exceptions_asm.o $(BUILD)/kernel/memmap.o \
 		$(BUILD)/kernel/lapic.o $(BUILD)/kernel/irq.o $(BUILD)/kernel/sched.o \
 		$(BUILD)/kernel/sched_core.o $(BUILD)/kernel/gdt.o \
-		$(BUILD)/kernel/syscall.o $(BUILD)/kernel/syscall_core.o $(BUILD)/kernel/user.o
+		$(BUILD)/kernel/syscall.o $(BUILD)/kernel/syscall_core.o $(BUILD)/kernel/user.o \
+		$(BUILD)/kernel/ipc.o $(BUILD)/kernel/ipc_core.o $(BUILD)/kernel/service.o \
+		$(USER_BLOBS)
 
 $(BUILD)/kernel/exceptions_asm.o: kernel/exceptions.S
 	@mkdir -p $(dir $@)
@@ -81,12 +87,30 @@ $(BUILD)/kernel.elf: $(KERNEL_OBJ_FILES) kernel/kernel.ld
 $(BUILD)/KERNEL.BIN: $(BUILD)/kernel.elf
 	$(OBJCOPY) -O binary $< $@
 
+# --- User programs (ADR 0006): assembled, linked flat, embedded as blobs --------
+
+$(BUILD)/user/%.o: user/%.S
+	@mkdir -p $(dir $@)
+	$(AS) --64 -o $@ $<
+
+$(BUILD)/user/%.elf: $(BUILD)/user/%.o
+	$(LD) -nostdlib -z noseparate-code -Ttext=0 -e _start -o $@ $<
+
+$(BUILD)/user/%.bin: $(BUILD)/user/%.elf
+	$(OBJCOPY) -O binary $< $@
+
+# The blob's symbols are named after the file, so the kernel refers to
+# _binary_<name>_bin_start and _binary_<name>_bin_end.
+$(BUILD)/user/%.blob.o: $(BUILD)/user/%.bin
+	cd $(BUILD)/user && $(OBJCOPY) -I binary -O elf64-x86-64 -B i386:x86-64 \
+		--rename-section .data=.rodata,alloc,load,readonly,data,contents $*.bin $*.blob.o
+
 # --- Host unit tests (not part of the kernel image) --------------------------
 
-$(BUILD)/unit: tests/unit/test_main.c common/memmap.c kernel/pmm.c kernel/paging.c kernel/sched_core.c kernel/syscall_core.c common/memmap.h kernel/pmm.h kernel/paging.h kernel/sched_core.h kernel/syscall_core.h
+$(BUILD)/unit: tests/unit/test_main.c common/memmap.c kernel/pmm.c kernel/paging.c kernel/sched_core.c kernel/syscall_core.c kernel/ipc_core.c common/memmap.h kernel/pmm.h kernel/paging.h kernel/sched_core.h kernel/syscall_core.h kernel/ipc_core.h
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -O1 -g -I. -o $@ \
-		tests/unit/test_main.c common/memmap.c kernel/pmm.c kernel/paging.c kernel/sched_core.c kernel/syscall_core.c
+		tests/unit/test_main.c common/memmap.c kernel/pmm.c kernel/paging.c kernel/sched_core.c kernel/syscall_core.c kernel/ipc_core.c
 
 unit: $(BUILD)/unit
 	./$(BUILD)/unit
