@@ -2,8 +2,8 @@
 #define BRIGHT_BOOTINFO_H
 
 /*
- * Bright Boot -> Bright Kernel boot information contract, layout version 2.
- * See docs/interfaces/boot-info-v2.md (layout 1: docs/interfaces/boot-info-v1.md).
+ * Bright Boot -> Bright Kernel boot information contract, layout version 3.
+ * See docs/interfaces/boot-info-v3.md (layout 2: boot-info-v2.md, layout 1: boot-info-v1.md).
  * Shared by boot/ and kernel/. Offsets are fixed because kernel/entry.S reads stack_top.
  */
 
@@ -12,10 +12,15 @@
 #include "memmap.h"
 
 #define BRIGHT_BOOTINFO_MAGIC        0x4252494748544231ULL /* "BRIGHTB1" */
-#define BRIGHT_BOOTINFO_LAYOUT       2u
+#define BRIGHT_BOOTINFO_LAYOUT       3u
 #define BRIGHT_KERNEL_LOAD_ADDR      0x200000ULL /* 2 MiB physical */
 #define BRIGHT_KERNEL_STACK_SIZE     16384u
 #define BRIGHT_KERNEL_STACK_OFFSET   48
+
+/* Framebuffer pixel formats (fb_format). Only 32-bit formats are reported. */
+#define BRIGHT_FB_NONE               0u
+#define BRIGHT_FB_RGB32             1u /* byte order R, G, B, reserved */
+#define BRIGHT_FB_BGR32             2u /* byte order B, G, R, reserved */
 
 typedef struct {
     uint64_t magic;               /* offset  0 */
@@ -34,6 +39,12 @@ typedef struct {
     uint64_t ranges_addr;         /* offset 80: physical address of BrightMemRange[] */
     uint32_t ranges_count;        /* offset 88: normalized range count */
     uint32_t range_size;          /* offset 92: sizeof(BrightMemRange) */
+    uint64_t fb_base;             /* offset 96: physical address of pixel 0, 0 if none */
+    uint64_t fb_size;             /* offset 104: bytes mapped from fb_base */
+    uint32_t fb_width;            /* offset 112: pixels */
+    uint32_t fb_height;           /* offset 116: pixels */
+    uint32_t fb_pitch;            /* offset 120: bytes per scan line */
+    uint32_t fb_format;           /* offset 124: BRIGHT_FB_* */
 } BrightBootInfo;
 
 #endif
