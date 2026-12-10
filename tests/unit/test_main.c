@@ -21,6 +21,8 @@
 #include "kernel/exec_core.h"
 #include "kernel/sha256.h"
 #include "kernel/bpk_core.h"
+#include "kernel/gfx_core.h"
+#include "common/bootinfo.h"
 
 static int checks;
 static int failures;
@@ -872,6 +874,87 @@ static void test_sha256_and_packages(void)
     }
 }
 
+static struct gfx_rect G(int32_t x, int32_t y, int32_t w, int32_t h)
+{
+    struct gfx_rect r;
+    r.x = x;
+    r.y = y;
+    r.w = w;
+    r.h = h;
+    return r;
+}
+
+static void test_gfx_core(void)
+{
+    struct gfx_rect i;
+    struct wm_stack s;
+    struct wm_stack full;
+    uint32_t k;
+
+    /* Intersection: overlap, containment, touching edges, disjoint, empty inputs. */
+    i = gfx_rect_intersect(G(0, 0, 10, 10), G(5, 5, 10, 10));
+    CHECK(i.x == 5 && i.y == 5 && i.w == 5 && i.h == 5);
+    i = gfx_rect_intersect(G(0, 0, 100, 100), G(10, 20, 5, 5));
+    CHECK(i.x == 10 && i.y == 20 && i.w == 5 && i.h == 5);
+    i = gfx_rect_intersect(G(0, 0, 10, 10), G(10, 0, 5, 5));
+    CHECK(i.w == 0 && i.h == 0);
+    i = gfx_rect_intersect(G(0, 0, 10, 10), G(20, 20, 5, 5));
+    CHECK(i.w == 0 && i.h == 0);
+    i = gfx_rect_intersect(G(0, 0, 0, 10), G(0, 0, 10, 10));
+    CHECK(i.w == 0 && i.h == 0);
+    i = gfx_rect_intersect(G(-5, -5, 10, 10), G(0, 0, 100, 100));
+    CHECK(i.x == 0 && i.y == 0 && i.w == 5 && i.h == 5);
+
+    /* Containment is half-open and rejects empty rectangles. */
+    CHECK(gfx_rect_contains(G(10, 10, 5, 5), 10, 10) == 1);
+    CHECK(gfx_rect_contains(G(10, 10, 5, 5), 14, 14) == 1);
+    CHECK(gfx_rect_contains(G(10, 10, 5, 5), 15, 10) == 0);
+    CHECK(gfx_rect_contains(G(10, 10, 5, 5), 10, 15) == 0);
+    CHECK(gfx_rect_contains(G(10, 10, 5, 5), 9, 10) == 0);
+    CHECK(gfx_rect_contains(G(10, 10, 0, 5), 10, 10) == 0);
+
+    /* Colour packing: canonical 0x00RRGGBB in BGR order, byte-swapped for RGB order. */
+    CHECK(gfx_color_pack(0x11, 0x22, 0x33, BRIGHT_FB_BGR32) == 0x00112233u);
+    CHECK(gfx_color_pack(0x11, 0x22, 0x33, BRIGHT_FB_RGB32) == 0x00332211u);
+    CHECK(gfx_color_pack(0xff, 0xff, 0xff, BRIGHT_FB_RGB32) == 0x00ffffffu);
+    CHECK(gfx_color_pack(0x11, 0x22, 0x33, BRIGHT_FB_NONE) == 0);
+    CHECK(gfx_color_pack(0x11, 0x22, 0x33, 99) == 0);
+
+    /* Window stack: add, hit testing order, raise, remove. */
+    wm_init(&s);
+    CHECK(wm_top(&s) == 0);
+    CHECK(wm_hit(&s, 0, 0) == 0);
+    CHECK(wm_add(&s, 0, G(0, 0, 1, 1)) == -1);
+    CHECK(wm_add(&s, 1, G(0, 0, 100, 100)) == 0);
+    CHECK(wm_add(&s, 2, G(50, 50, 100, 100)) == 0);
+    CHECK(wm_add(&s, 2, G(0, 0, 1, 1)) == -1);
+    CHECK(wm_top(&s) == 2);
+    CHECK(wm_hit(&s, 60, 60) == 2);
+    CHECK(wm_hit(&s, 10, 10) == 1);
+    CHECK(wm_hit(&s, 200, 200) == 0);
+    CHECK(wm_raise(&s, 1) == 0);
+    CHECK(wm_top(&s) == 1);
+    CHECK(wm_hit(&s, 60, 60) == 1);
+    CHECK(wm_raise(&s, 9) == -1);
+    CHECK(wm_raise(&s, 1) == 0 && wm_top(&s) == 1 && s.count == 2);
+    CHECK(wm_remove(&s, 9) == -1);
+    CHECK(wm_remove(&s, 1) == 0);
+    CHECK(s.count == 1 && wm_top(&s) == 2);
+    CHECK(wm_hit(&s, 10, 10) == 0);
+
+    /* Full stack: capacity enforced, order kept after removal from the middle. */
+    wm_init(&full);
+    for (k = 1; k <= WM_MAX_WINDOWS; k++) {
+        CHECK(wm_add(&full, k, G((int32_t)k, 0, 1, 1)) == 0);
+    }
+    CHECK(wm_add(&full, 100, G(0, 0, 1, 1)) == -1);
+    CHECK(wm_remove(&full, 3) == 0);
+    CHECK(full.count == WM_MAX_WINDOWS - 1);
+    CHECK(full.win[2].id == 4 && full.win[6].id == WM_MAX_WINDOWS);
+    CHECK(wm_add(&full, 100, G(0, 0, 1, 1)) == 0);
+    CHECK(wm_top(&full) == 100);
+}
+
 int main(void)
 {
     test_empty_map();
@@ -899,6 +982,7 @@ int main(void)
     test_net_core();
     test_exec_and_listing();
     test_sha256_and_packages();
+    test_gfx_core();
 
     printf("unit: %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

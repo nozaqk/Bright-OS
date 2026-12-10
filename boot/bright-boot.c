@@ -1,12 +1,13 @@
 /*
- * Bright Boot 0.0.11 — UEFI application.
+ * Bright Boot 0.0.12 — UEFI application.
  *
- * Responsibilities (see docs/interfaces/boot-info-v2.md):
+ * Responsibilities (see docs/interfaces/boot-info-v3.md):
  *   1. Locate \BRIGHT\KERNEL.BIN on the EFI System Partition.
  *   2. Load it at BRIGHT_KERNEL_LOAD_ADDR (2 MiB physical).
  *   3. Allocate a separate kernel stack.
  *   4. Build a normalized physical memory map from the firmware map.
- *   5. Fill BrightBootInfo (layout 2), exit UEFI boot services, jump to the kernel.
+ *   5. Query the GOP framebuffer (if any), fill BrightBootInfo (layout 3),
+ *      exit UEFI boot services, jump to the kernel.
  *
  * Integrity validation of the kernel image is NOT implemented (open decision).
  * Secure Boot is not supported.
@@ -227,6 +228,46 @@ static EFI_STATUS summarize_and_exit(EFI_HANDLE image, MapBuffers *b, BrightBoot
     return EFI_LOAD_ERROR;
 }
 
+/*
+ * Reads the GOP framebuffer description. Only 32-bit pixel formats are reported;
+ * anything else (bit masks, BLT-only) leaves the framebuffer fields zero.
+ */
+static void query_framebuffer(BrightBootInfo *info)
+{
+    EFI_GUID gop_guid = EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID;
+    EFI_GRAPHICS_OUTPUT_PROTOCOL *gop = NULL;
+    EFI_STATUS st;
+
+    st = uefi_call_wrapper(BS->LocateProtocol, 3, &gop_guid, NULL, (void **)&gop);
+    if (EFI_ERROR(st) || gop == NULL || gop->Mode == NULL || gop->Mode->Info == NULL) {
+        bright_serial_puts("Bright Boot: no graphics framebuffer\n");
+        return;
+    }
+    if (gop->Mode->FrameBufferBase == 0 || gop->Mode->FrameBufferSize == 0) {
+        bright_serial_puts("Bright Boot: graphics framebuffer has no base\n");
+        return;
+    }
+
+    switch (gop->Mode->Info->PixelFormat) {
+    case PixelRedGreenBlueReserved8BitPerColor:
+        info->fb_format = BRIGHT_FB_RGB32;
+        break;
+    case PixelBlueGreenRedReserved8BitPerColor:
+        info->fb_format = BRIGHT_FB_BGR32;
+        break;
+    default:
+        bright_serial_puts("Bright Boot: framebuffer pixel format not supported\n");
+        return;
+    }
+
+    info->fb_base = (uint64_t)gop->Mode->FrameBufferBase;
+    info->fb_size = (uint64_t)gop->Mode->FrameBufferSize;
+    info->fb_width = gop->Mode->Info->HorizontalResolution;
+    info->fb_height = gop->Mode->Info->VerticalResolution;
+    info->fb_pitch = gop->Mode->Info->PixelsPerScanLine * 4u;
+    bright_serial_puts("Bright Boot: framebuffer described\n");
+}
+
 EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab)
 {
     BrightBootInfo *info = NULL;
@@ -240,7 +281,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab)
 
     Print(L"Bright Boot %d.%d.%d\r\n", BRIGHT_OS_VERSION_MAJOR,
           BRIGHT_OS_VERSION_MINOR, BRIGHT_OS_VERSION_PATCH);
-    bright_serial_puts("Bright Boot 0.0.11: starting\n");
+    bright_serial_puts("Bright Boot 0.0.12: starting\n");
 
     st = load_kernel(image, &kernel_size);
     if (EFI_ERROR(st)) {
@@ -280,6 +321,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab)
     info->kernel_load_addr = BRIGHT_KERNEL_LOAD_ADDR;
     info->kernel_size = kernel_size;
     info->stack_top = (uint64_t)stack_base + BRIGHT_KERNEL_STACK_SIZE;
+    query_framebuffer(info);
 
     bright_serial_puts("Bright Boot: exiting boot services\n");
     st = summarize_and_exit(image, &buffers, info);

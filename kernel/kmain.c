@@ -34,13 +34,15 @@
 #include "sched_core.h"
 #include "tools.h"
 #include "pkg.h"
+#include "gfx.h"
+#include "desktop.h"
 #include "user.h"
 #include "service.h"
 
 _Static_assert(__builtin_offsetof(BrightBootInfo, stack_top) == BRIGHT_KERNEL_STACK_OFFSET,
                "BrightBootInfo.stack_top offset must match entry.S");
 _Static_assert(sizeof(BrightMemRange) == 24, "BrightMemRange layout is part of boot-info v2");
-_Static_assert(sizeof(BrightBootInfo) == 96, "BrightBootInfo layout 2 is 96 bytes");
+_Static_assert(sizeof(BrightBootInfo) == 128, "BrightBootInfo layout 3 is 128 bytes");
 
 #define MIB (1024ULL * 1024ULL)
 #define PAGE 4096ULL
@@ -129,6 +131,25 @@ static void map_or_die(BrightPageTables *t, uint64_t va, uint64_t pa, uint64_t l
  * Identity-maps every RAM range (not reserved or bad) as RW NX, except the
  * kernel image, which is mapped section by section below.
  */
+/*
+ * True if [base, base + len) touches a range the kernel maps as memory. Reserved and
+ * bad ranges are never mapped by map_memory_map, so they cannot conflict.
+ */
+static int fb_overlaps_ram(const BrightMemRange *r, size_t n, uint64_t base, uint64_t len)
+{
+    size_t i;
+
+    for (i = 0; i < n; i++) {
+        if (r[i].type == BRIGHT_MEM_RESERVED || r[i].type == BRIGHT_MEM_BAD) {
+            continue;
+        }
+        if (base < r[i].base + r[i].length && r[i].base < base + len) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static void map_memory_map(BrightPageTables *t, const BrightMemRange *r, size_t n,
                            uint64_t img_start, uint64_t img_end)
 {
@@ -184,6 +205,7 @@ __attribute__((noreturn)) void kmain(const BrightBootInfo *info)
     BrightPmm pmm;
     BrightPmmStats stats;
     BrightPageTables pt;
+    int fb_mapped = 0;
     uint64_t bitmap_phys;
     uint64_t bitmap_bytes;
     uint64_t idt_frame;
@@ -339,6 +361,21 @@ __attribute__((noreturn)) void kmain(const BrightBootInfo *info)
     }
     map_or_die(&pt, lapic_base, lapic_base, PAGE,
                BRIGHT_PTE_WRITE | BRIGHT_PTE_NX | BRIGHT_PTE_PCD | BRIGHT_PTE_PWT);
+
+    /* Framebuffer (ADR 0012): uncached RW NX, mapped only if it lies outside RAM. */
+    if (info->fb_base != 0 && info->fb_format != BRIGHT_FB_NONE) {
+        uint64_t fb_len = (info->fb_size + PAGE - 1) & ~(uint64_t)(PAGE - 1);
+        if ((info->fb_base & (PAGE - 1)) != 0 || fb_len == 0 ||
+            fb_overlaps_ram(ranges, n, info->fb_base, fb_len)) {
+            kputs("desktop: framebuffer not usable (unaligned or inside RAM), skipped\n");
+        } else {
+            map_or_die(&pt, info->fb_base, info->fb_base, fb_len,
+                       BRIGHT_PTE_WRITE | BRIGHT_PTE_NX | BRIGHT_PTE_PCD | BRIGHT_PTE_PWT);
+            fb_mapped = 1;
+        }
+    } else {
+        kputs("desktop: no framebuffer reported by firmware\n");
+    }
 
     write_cr3(pt.root_phys);
 
@@ -570,6 +607,22 @@ __attribute__((noreturn)) void kmain(const BrightBootInfo *info)
         kpanic("pkg: remove failed");
     }
     run_tool("hello", NULL);
+
+    /* Desktop (ADR 0012): scripted session on the framebuffer, if one was mapped. */
+    if (fb_mapped) {
+        struct gfx_surface surf;
+        int rc;
+
+        surf.pixels = (volatile uint32_t *)(uintptr_t)info->fb_base;
+        surf.width = info->fb_width;
+        surf.height = info->fb_height;
+        surf.stride = info->fb_pitch / 4u;
+        surf.format = info->fb_format;
+        rc = desktop_session(&surf);
+        if (rc < 0) {
+            kpanic("desktop: session check failed");
+        }
+    }
 
     /* Final test: a write to a thread's guard page must fault, and the handler halts. */
     sched_fault_guard(thread_a);
