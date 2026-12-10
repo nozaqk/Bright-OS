@@ -37,6 +37,7 @@
 #include "gfx.h"
 #include "desktop.h"
 #include "apps.h"
+#include "security.h"
 #include "user.h"
 #include "service.h"
 
@@ -207,6 +208,7 @@ __attribute__((noreturn)) void kmain(const BrightBootInfo *info)
     BrightPmmStats stats;
     BrightPageTables pt;
     int fb_mapped = 0;
+    struct sec_policy policy;
     uint64_t bitmap_phys;
     uint64_t bitmap_bytes;
     uint64_t idt_frame;
@@ -591,9 +593,24 @@ __attribute__((noreturn)) void kmain(const BrightBootInfo *info)
     run_tool("cat", "missing");
     run_tool("nosuch", NULL);
 
+    /* Security policy (ADR 0016): default deny, with the installer granted installs. */
+    security_default_policy(&policy);
+    pkg_set_policy(&policy, "installer");
+
     /* Packages (ADR 0011): publish the repository, reject a tampered package, install, run, remove. */
     if (repo_publish() != PKG_OK) {
         kpanic("repo: publish failed");
+    }
+    {
+        struct sec_policy reader;
+
+        sec_policy_init(&reader);
+        (void)sec_policy_add(&reader, "reader", SEC_OP_FS_READ);
+        pkg_set_policy(&reader, "reader");
+        if (pkg_install("hello") != PKG_E_PERMISSION) {
+            kpanic("security: install by an application without the grant was not refused");
+        }
+        pkg_set_policy(&policy, "installer");
     }
     if (pkg_selftest() != 0) {
         kpanic("pkg: tamper test failed");
@@ -623,7 +640,7 @@ __attribute__((noreturn)) void kmain(const BrightBootInfo *info)
         surf.format = info->fb_format;
         apps_load_settings(&settings);
         apps_collect_facts(&facts, &pmm);
-        rc = desktop_session(&surf, &facts, &settings);
+        rc = desktop_session(&surf, &facts, &settings, &policy);
         if (rc < 0) {
             kpanic("desktop: session check failed");
         }

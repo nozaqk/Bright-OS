@@ -4,6 +4,7 @@
 
 #include "apps.h"
 #include "kprint.h"
+#include "security.h"
 #include "fs.h"
 #include "fs_core.h"
 #include "sched.h"
@@ -12,14 +13,6 @@
 #define SETTINGS_FILE   "settings"
 #define SETTINGS_BYTES  512
 
-#define AUDIT_FILE      "audit"
-#define AUDIT_KEEP      512u
-#define AUDIT_BUF       (AUDIT_KEEP + 128u)
-
-static void memcpy_local(uint8_t *dst, const char *src, size_t n);
-
-/* Permissions granted to the Terminal (ADR 0014): local queries only. */
-#define TERMINAL_GRANTS AI_PERM_QUERY
 
 /* Appends text to a line buffer, truncating at its capacity. */
 struct line_builder {
@@ -91,50 +84,6 @@ int apps_save_settings(const struct app_settings *s)
         return -1;
     }
     return bfs_write_file(SETTINGS_FILE, (const uint8_t *)buf, (uint32_t)n) == BFS_OK ? 0 : -1;
-}
-
-void apps_audit_record(const char *app, const char *capability, enum ai_verdict v, const char *provider)
-{
-    uint8_t data[AUDIT_BUF];
-    char line[96];
-    int n;
-    size_t ll;
-    size_t total;
-    size_t start;
-
-    ll = ai_audit_line(app, capability, v, provider, line, sizeof line);
-    if (ll == 0) {
-        return;
-    }
-    n = bfs_read_file(AUDIT_FILE, data, AUDIT_KEEP);
-    if (n < 0) {
-        n = 0;
-    }
-    memcpy_local(data + n, line, ll);
-    total = (size_t)n + ll;
-    start = 0;
-    if (total > AUDIT_KEEP) {
-        start = total - AUDIT_KEEP;
-        while (start < total && data[start - 1] != '\n') {
-            start++;
-        }
-    }
-    (void)bfs_write_file(AUDIT_FILE, data + start, (uint32_t)(total - start));
-}
-
-uint32_t apps_audit_count(void)
-{
-    uint8_t data[AUDIT_KEEP];
-    int n = bfs_read_file(AUDIT_FILE, data, sizeof data);
-    uint32_t lines = 0;
-    int i;
-
-    for (i = 0; i < n; i++) {
-        if (data[i] == '\n') {
-            lines++;
-        }
-    }
-    return lines;
 }
 
 void apps_collect_facts(struct app_facts *f, const BrightPmm *pmm)
@@ -284,30 +233,23 @@ static void line_set(struct line_builder *b, char *buf)
     b->n = 0;
 }
 
-static void memcpy_local(uint8_t *dst, const char *src, size_t n)
-{
-    size_t i;
-
-    for (i = 0; i < n; i++) {
-        dst[i] = (uint8_t)src[i];
-    }
-}
-
-/* ask <text> (local) and cloud ask <text> (cloud), routed and audited (ADR 0014). */
-static void run_ai(struct app_text *out, struct line_builder *b, char *buf,
-                   const char *cmd, const char *arg, int cloud)
+/* ask <text> (local) and cloud ask <text> (cloud), routed and audited (ADR 0014, ADR 0016). */
+static void run_ai(const struct sec_policy *pol, struct app_text *out, struct line_builder *b,
+                   char *buf, int cloud)
 {
     struct ai_provider prov[AI_MAX_PROVIDERS];
     size_t n = ai_default_providers(prov, AI_MAX_PROVIDERS);
     size_t idx = 0;
+    uint32_t granted = 0;
     enum ai_verdict v;
     char reply[APP_LINE_MAX];
-    const char *capname = cloud ? "cloud" : "query";
+    const char *op = cloud ? "cloud" : "query";
 
-    (void)cmd;
-    (void)arg;
-    v = ai_route(prov, n, TERMINAL_GRANTS, AI_CAP_TEXT, cloud, &idx);
-    apps_audit_record("terminal", capname, v, v == AI_ALLOW ? prov[idx].name : NULL);
+    if (sec_allowed(pol, "terminal", SEC_OP_AI_QUERY)) granted |= AI_PERM_QUERY;
+    if (sec_allowed(pol, "terminal", SEC_OP_AI_CLOUD)) granted |= AI_PERM_CLOUD;
+    v = ai_route(prov, n, granted, AI_CAP_TEXT, cloud, &idx);
+    (void)sec_audit_record("terminal", op, ai_verdict_name(v),
+                           v == AI_ALLOW ? prov[idx].name : NULL);
     if (v == AI_ALLOW && ai_respond(&prov[idx], reply, sizeof reply) > 0) {
         line_set(b, buf);
         lb_str(b, "ai: ");
@@ -321,8 +263,8 @@ static void run_ai(struct app_text *out, struct line_builder *b, char *buf,
     text_add(out, b);
 }
 
-static void run_command(struct app_settings *s, const struct app_facts *f, struct app_text *out,
-                        const char *input)
+static void run_command(const struct sec_policy *pol, struct app_settings *s,
+                        const struct app_facts *f, struct app_text *out, const char *input)
 {
     char cmd[16];
     char arg[APP_LINE_MAX];
@@ -344,6 +286,8 @@ static void run_command(struct app_settings *s, const struct app_facts *f, struc
 
     if (streq(cmd, "help")) {
         add_line(out, "commands: help ls get set mem uptime");
+    } else if (streq(cmd, "ls") && !sec_allowed(pol, "terminal", SEC_OP_FS_READ)) {
+        add_line(out, "ls: denied (fs-read)");
     } else if (streq(cmd, "ls")) {
         uint32_t idx;
         for (idx = 0; ; idx++) {
@@ -358,6 +302,8 @@ static void run_command(struct app_settings *s, const struct app_facts *f, struc
             lb_str(&b, name);
             text_add(out, &b);
         }
+    } else if (streq(cmd, "get") && !sec_allowed(pol, "terminal", SEC_OP_FS_READ)) {
+        add_line(out, "get: denied (fs-read)");
     } else if (streq(cmd, "get")) {
         line_set(&b, buf);
         v = settings_get(s, arg);
@@ -368,10 +314,14 @@ static void run_command(struct app_settings *s, const struct app_facts *f, struc
         }
         text_add(out, &b);
     } else if (streq(cmd, "set")) {
-        if (term_split(arg, key, sizeof key, val, sizeof val) != 0 ||
+        if (!sec_allowed(pol, "terminal", SEC_OP_FS_WRITE)) {
+            (void)sec_audit_record("terminal", "fs-write", "deny-permission", "settings");
+            add_line(out, "set: denied (fs-write)");
+        } else if (term_split(arg, key, sizeof key, val, sizeof val) != 0 ||
             settings_set(s, key, val) != 0 || apps_save_settings(s) != 0) {
             add_line(out, "set failed");
         } else {
+            (void)sec_audit_record("terminal", "fs-write", "allow", "settings");
             line_set(&b, buf);
             lb_str(&b, "saved ");
             lb_str(&b, key);
@@ -393,12 +343,12 @@ static void run_command(struct app_settings *s, const struct app_facts *f, struc
         lb_str(&b, " s");
         text_add(out, &b);
     } else if (streq(cmd, "ask")) {
-        run_ai(out, &b, buf, cmd, arg, 0);
+        run_ai(pol, out, &b, buf, 0);
     } else if (streq(cmd, "cloud")) {
         char sub[8];
         char text[APP_LINE_MAX];
         if (term_split(arg, sub, sizeof sub, text, sizeof text) == 0 && streq(sub, "ask")) {
-            run_ai(out, &b, buf, cmd, text, 1);
+            run_ai(pol, out, &b, buf, 1);
         } else {
             add_line(out, "usage: cloud ask <text>");
         }
@@ -410,7 +360,8 @@ static void run_command(struct app_settings *s, const struct app_facts *f, struc
     }
 }
 
-void apps_terminal(struct app_settings *s, const struct app_facts *f, struct app_text *out)
+void apps_terminal(const struct sec_policy *pol, struct app_settings *s, const struct app_facts *f,
+                   struct app_text *out)
 {
     size_t k;
     uint32_t i;
@@ -421,7 +372,7 @@ void apps_terminal(struct app_settings *s, const struct app_facts *f, struct app
 
         /* Each command's output goes to the serial log in full, not only the visible lines. */
         local.count = 0;
-        run_command(s, f, &local, g_script[k]);
+        run_command(pol, s, f, &local, g_script[k]);
         for (i = 0; i < local.count; i++) {
             kputs("app terminal: ");
             kputs(local.line[i]);
@@ -429,6 +380,6 @@ void apps_terminal(struct app_settings *s, const struct app_facts *f, struct app
             add_line(out, local.line[i]);
         }
     }
-    kput_dec(apps_audit_count());
+    kput_dec(sec_audit_count());
     kputs(" audit entries\n");
 }

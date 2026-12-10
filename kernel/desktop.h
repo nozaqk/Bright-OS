@@ -2,6 +2,7 @@
 #define BRIGHT_DESKTOP_H
 
 #include "apps.h"
+#include "security_core.h"
 #include "gfx.h"
 
 /*
@@ -11,6 +12,6 @@
  * the mode is too small or has no 32-bit format (skipped), and -1 on a failed check.
  */
 int desktop_session(const struct gfx_surface *s, const struct app_facts *facts,
-                    struct app_settings *settings);
+                    struct app_settings *settings, const struct sec_policy *policy);
 
 #endif
