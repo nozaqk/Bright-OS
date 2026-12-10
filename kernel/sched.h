@@ -71,6 +71,12 @@ void sched_wake_with(size_t idx, uint64_t value);
 size_t sched_current(void);
 uint32_t sched_thread_state(size_t idx);
 
+/* Timer ticks since boot (1 kHz). */
+uint64_t sched_ticks(void);
+
+/* Number of thread slots, and how many are not UNUSED. */
+size_t sched_slots(void);
+
 /* Called from irq_dispatch. Each takes the saved frame and returns the frame to resume. */
 uint64_t *sched_on_timer(uint64_t *frame);
 uint64_t *sched_on_yield(uint64_t *frame);

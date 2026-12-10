@@ -36,6 +36,7 @@
 #include "pkg.h"
 #include "gfx.h"
 #include "desktop.h"
+#include "apps.h"
 #include "user.h"
 #include "service.h"
 
@@ -608,9 +609,11 @@ __attribute__((noreturn)) void kmain(const BrightBootInfo *info)
     }
     run_tool("hello", NULL);
 
-    /* Desktop (ADR 0012): scripted session on the framebuffer, if one was mapped. */
+    /* Desktop (ADR 0012, ADR 0013): scripted session on the framebuffer, if one was mapped. */
     if (fb_mapped) {
         struct gfx_surface surf;
+        struct app_settings settings;
+        struct app_facts facts;
         int rc;
 
         surf.pixels = (volatile uint32_t *)(uintptr_t)info->fb_base;
@@ -618,7 +621,9 @@ __attribute__((noreturn)) void kmain(const BrightBootInfo *info)
         surf.height = info->fb_height;
         surf.stride = info->fb_pitch / 4u;
         surf.format = info->fb_format;
-        rc = desktop_session(&surf);
+        apps_load_settings(&settings);
+        apps_collect_facts(&facts, &pmm);
+        rc = desktop_session(&surf, &facts, &settings);
         if (rc < 0) {
             kpanic("desktop: session check failed");
         }

@@ -176,6 +176,16 @@ uint32_t sched_thread_state(size_t idx)
     return g_kstate.threads[idx].state;
 }
 
+uint64_t sched_ticks(void)
+{
+    return g_kstate.ticks;
+}
+
+size_t sched_slots(void)
+{
+    return g_kstate.count;
+}
+
 static uint64_t *switch_to_next(uint64_t *frame)
 {
     size_t next;

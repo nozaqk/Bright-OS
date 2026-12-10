@@ -45,9 +45,11 @@ void service_start_all(void)
     int i;
 
     for (i = 0; i < SERVICE_COUNT; i++) {
+        { uint64_t log_flags = kprint_lock();
         kputs("service: started ");
         kputs(g_services[i].name);
         kputs("\n");
+        kprint_unlock(log_flags); }
         start_process(i);
     }
 }
@@ -62,11 +64,13 @@ void service_on_exit(int idx, uint64_t status)
     s = &g_services[idx];
     s->last_status = status;
 
+    { uint64_t log_flags = kprint_lock();
     kputs("service: ");
     kputs(s->name);
     kputs(" exited with status ");
     kput_dec(status);
     kputs("\n");
+    kprint_unlock(log_flags); }
 
     if (status == 0) {
         s->status = SVC_STATUS_DONE;
@@ -74,6 +78,7 @@ void service_on_exit(int idx, uint64_t status)
     }
     if (s->restarts < s->max_restarts) {
         s->restarts++;
+        { uint64_t log_flags = kprint_lock();
         kputs("service: restarting ");
         kputs(s->name);
         kputs(" (restart ");
@@ -81,15 +86,18 @@ void service_on_exit(int idx, uint64_t status)
         kputs(" of ");
         kput_dec(s->max_restarts);
         kputs(")\n");
+        kprint_unlock(log_flags); }
         start_process(idx);
         return;
     }
     s->status = SVC_STATUS_FAILED;
+    { uint64_t log_flags = kprint_lock();
     kputs("service: ");
     kputs(s->name);
     kputs(" failed: restart limit (");
     kput_dec(s->max_restarts);
     kputs(") reached\n");
+    kprint_unlock(log_flags); }
 }
 
 uint32_t service_status(int idx)
