@@ -1,10 +1,11 @@
-# Bright OS 0.0.14 build (UEFI boot, physical memory, page tables, interrupts, scheduling, processes, IPC, services, drivers, storage, packages, desktop).
+# Bright OS 0.0.15 build (UEFI boot, physical memory, page tables, interrupts, scheduling, processes, IPC, services, drivers, storage, packages, desktop).
 # Host build tools only. See docs/adr/0001-toolchain-for-milestone-0.0.1.md
 # and docs/adr/0002-physical-memory-management.md.
 #
 #   make          build build/BOOTX64.EFI and build/KERNEL.BIN
 #   make unit     build and run host unit tests (memmap, pmm, paging, scheduler core, PCI, virtio layout, filesystem core, ARP, executable format, packages, window stack)
-#   make test     unit tests, then boot in QEMU+OVMF and check the serial log
+#   make catalogue validate the engineering catalogue and its tests (ADR 0015)
+#   make test     unit tests, catalogue checks, then boot in QEMU+OVMF and check the serial log
 #   make clean
 #
 # Larger memory test: QEMU_MEM=2G make test
@@ -29,7 +30,7 @@ KERNEL_CFLAGS := -ffreestanding -fno-stack-protector -fno-common -fno-pic -fno-p
 	-fno-asynchronous-unwind-tables -mno-red-zone -mno-sse -mno-mmx -mno-80387 \
 	-fno-tree-loop-distribute-patterns -O2 -Wall -Wextra
 
-.PHONY: all unit test clean
+.PHONY: all unit catalogue test clean
 
 all: $(BUILD)/BOOTX64.EFI $(BUILD)/KERNEL.BIN
 
@@ -159,7 +160,13 @@ unit: $(BUILD)/unit
 
 # --- Test ----------------------------------------------------------------------
 
-test: all unit
+catalogue:
+	python3 tools/catcheck.py
+	python3 tests/catalogue/test_catcheck.py
+
+# --- Test ----------------------------------------------------------------------
+
+test: all unit catalogue
 	sh tests/qemu/run.sh
 
 clean:

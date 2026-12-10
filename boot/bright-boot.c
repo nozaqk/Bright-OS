@@ -1,5 +1,5 @@
 /*
- * Bright Boot 0.0.14 — UEFI application.
+ * Bright Boot 0.0.15 — UEFI application.
  *
  * Responsibilities (see docs/interfaces/boot-info-v3.md):
  *   1. Locate \BRIGHT\KERNEL.BIN on the EFI System Partition.
@@ -281,7 +281,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab)
 
     Print(L"Bright Boot %d.%d.%d\r\n", BRIGHT_OS_VERSION_MAJOR,
           BRIGHT_OS_VERSION_MINOR, BRIGHT_OS_VERSION_PATCH);
-    bright_serial_puts("Bright Boot 0.0.14: starting\n");
+    bright_serial_puts("Bright Boot 0.0.15: starting\n");
 
     st = load_kernel(image, &kernel_size);
     if (EFI_ERROR(st)) {

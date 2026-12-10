@@ -1,0 +1,66 @@
+# Engineering application catalogue (README section 10.2, ADR 0015).
+# One block per application, blocks separated by blank lines. Keys:
+#   id, display, purpose, upstream_home, licence, licence_verified (yes|no),
+#   upstream_version (version or "unknown"), status, evidence (comma-separated repo paths, or "none").
+# Status order: planned, retrieved, reviewed, built, tested, compatible.
+# No block is above "planned": upstream versions and sources have not been retrieved and verified.
+
+id=kicad
+display=KiCad
+purpose=Electronic schematics, PCB design, layout and manufacturing outputs.
+upstream_home=https://www.kicad.org/
+licence=GPL-3.0-or-later
+licence_verified=no
+upstream_version=unknown
+status=planned
+evidence=none
+
+id=freecad
+display=FreeCAD
+purpose=Parametric mechanical CAD, 3D modelling and enclosure design.
+upstream_home=https://www.freecad.org/
+licence=LGPL-2.1-or-later
+licence_verified=no
+upstream_version=unknown
+status=planned
+evidence=none
+
+id=qelectrotech
+display=QElectroTech
+purpose=Electrical schematics, wiring and control diagrams.
+upstream_home=https://qelectrotech.org/
+licence=GPL-2.0-or-later
+licence_verified=no
+upstream_version=unknown
+status=planned
+evidence=none
+
+id=octave
+display=GNU Octave
+purpose=Engineering mathematics, numerical computation and modelling.
+upstream_home=https://octave.org/
+licence=GPL-3.0-or-later
+licence_verified=no
+upstream_version=unknown
+status=planned
+evidence=none
+
+id=arduino-cli
+display=Arduino CLI
+purpose=Embedded firmware build, upload and board/package workflows.
+upstream_home=https://arduino.github.io/arduino-cli/
+licence=GPL-3.0-or-later
+licence_verified=no
+upstream_version=unknown
+status=planned
+evidence=none
+
+id=ngspice
+display=ngspice
+purpose=Electronic circuit simulation and analysis.
+upstream_home=https://ngspice.sourceforge.io/
+licence=BSD-3-Clause
+licence_verified=no
+upstream_version=unknown
+status=planned
+evidence=none
