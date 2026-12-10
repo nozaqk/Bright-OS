@@ -23,6 +23,7 @@
 #include "kernel/bpk_core.h"
 #include "kernel/gfx_core.h"
 #include "kernel/apps_core.h"
+#include "kernel/ai_core.h"
 #include "common/bootinfo.h"
 
 static int checks;
@@ -1049,6 +1050,66 @@ static void test_apps_core(void)
     CHECK(text_bit(0xff, 8) == 0);
 }
 
+static void test_ai_core(void)
+{
+    struct ai_provider p[AI_MAX_PROVIDERS];
+    size_t n;
+    size_t idx = 99;
+    char out[64];
+    char line[96];
+
+    n = ai_default_providers(p, AI_MAX_PROVIDERS);
+    CHECK(n == 3);
+    CHECK(ai_default_providers(p, 2) == 0);
+
+    /* No grant: denied, whatever the providers. */
+    CHECK(ai_route(p, n, 0, AI_CAP_TEXT, 0, &idx) == AI_DENY_PERMISSION);
+    CHECK(ai_route(p, n, AI_PERM_QUERY, AI_CAP_TEXT, 1, &idx) == AI_DENY_PERMISSION);
+    CHECK(idx == 99);
+
+    /* Local query: only the test provider is available, so it is chosen. */
+    CHECK(ai_route(p, n, AI_PERM_QUERY, AI_CAP_TEXT, 0, &idx) == AI_ALLOW && idx == 0);
+    CHECK(ai_respond(&p[idx], out, sizeof out) > 0);
+    CHECK(strcmp(out, "test provider: no model loaded") == 0);
+
+    /* A LOCAL provider, once available, is preferred over the test provider. */
+    p[1].available = 1;
+    CHECK(ai_route(p, n, AI_PERM_QUERY, AI_CAP_TEXT, 0, &idx) == AI_ALLOW && idx == 1);
+    CHECK(ai_respond(&p[idx], out, sizeof out) == 0);
+    p[1].available = 0;
+
+    /* Cloud: needs the permission, and an available CLOUD provider. */
+    CHECK(ai_route(p, n, AI_PERM_QUERY | AI_PERM_CLOUD, AI_CAP_TEXT, 1, &idx) == AI_DENY_NO_PROVIDER);
+    p[2].available = 1;
+    CHECK(ai_route(p, n, AI_PERM_QUERY | AI_PERM_CLOUD, AI_CAP_TEXT, 1, &idx) == AI_ALLOW && idx == 2);
+    CHECK(ai_route(p, n, AI_PERM_CLOUD, AI_CAP_TEXT, 0, &idx) == AI_DENY_PERMISSION);
+    p[2].available = 0;
+
+    /* Capability mismatch: no provider offers it. */
+    CHECK(ai_route(p, n, AI_PERM_QUERY, 2u, 0, &idx) == AI_DENY_NO_PROVIDER);
+
+    /* A cloud provider is never chosen for a local request, even if it is the only one usable. */
+    p[2].available = 1;
+    p[0].available = 0;
+    CHECK(ai_route(p, n, AI_PERM_QUERY | AI_PERM_CLOUD, AI_CAP_TEXT, 0, &idx) == AI_DENY_NO_PROVIDER);
+    p[2].available = 0;
+    p[0].available = 1;
+
+    CHECK(strcmp(ai_verdict_name(AI_ALLOW), "allow") == 0);
+    CHECK(strcmp(ai_verdict_name(AI_DENY_PERMISSION), "deny-permission") == 0);
+    CHECK(strcmp(ai_verdict_name(AI_DENY_NO_PROVIDER), "deny-no-provider") == 0);
+
+    /* Audit lines: full, provider absent, too small. */
+    CHECK(ai_audit_line("terminal", "query", AI_ALLOW, "local-test", line, sizeof line) ==
+          strlen("terminal query allow local-test\n"));
+    CHECK(strcmp(line, "terminal query allow local-test\n") == 0);
+    CHECK(ai_audit_line("terminal", "cloud", AI_DENY_PERMISSION, NULL, line, sizeof line) > 0);
+    CHECK(strcmp(line, "terminal cloud deny-permission -\n") == 0);
+    CHECK(ai_audit_line("terminal", "query", AI_ALLOW, "local-test", line, 10) == 0);
+    CHECK(ai_audit_line("a", "b", AI_ALLOW, NULL, line, 0) == 0);
+    CHECK(ai_respond(&p[0], out, 5) == 0);
+}
+
 int main(void)
 {
     test_empty_map();
@@ -1078,6 +1139,7 @@ int main(void)
     test_sha256_and_packages();
     test_gfx_core();
     test_apps_core();
+    test_ai_core();
 
     printf("unit: %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
