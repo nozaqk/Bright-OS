@@ -22,6 +22,7 @@
 #include "kernel/sha256.h"
 #include "kernel/bpk_core.h"
 #include "kernel/gfx_core.h"
+#include "kernel/apps_core.h"
 #include "common/bootinfo.h"
 
 static int checks;
@@ -955,6 +956,99 @@ static void test_gfx_core(void)
     CHECK(wm_top(&full) == 100);
 }
 
+static void test_apps_core(void)
+{
+    char buf[64];
+    char cmd[16];
+    char arg[40];
+    struct app_settings st;
+    char out[128];
+    size_t n;
+    const char *text = "theme=light\nbad line\nhost=bright_os\n=novalue\nkey=\nx=ok\n";
+
+    /* Decimal formatting: zero, large values, truncation. */
+    CHECK(fmt_dec(0, buf, sizeof buf) == 1 && strcmp(buf, "0") == 0);
+    CHECK(fmt_dec(18446744073709551615ULL, buf, sizeof buf) == 20);
+    CHECK(strcmp(buf, "18446744073709551615") == 0);
+    CHECK(fmt_dec(12345, buf, 4) == 3 && strcmp(buf, "123") == 0);
+    CHECK(fmt_dec(1, buf, 0) == 0);
+    CHECK(fmt_copy(buf, 4, "abcdef") == 3 && strcmp(buf, "abc") == 0);
+
+    /* Settings: set, replace, validation, capacity. */
+    settings_init(&st);
+    CHECK(settings_get(&st, "theme") == NULL);
+    CHECK(settings_set(&st, "theme", "light") == 0);
+    CHECK(settings_set(&st, "theme", "dark") == 0 && st.count == 1);
+    CHECK(strcmp(settings_get(&st, "theme"), "dark") == 0);
+    CHECK(settings_set(&st, "Theme", "dark") == -1);
+    CHECK(settings_set(&st, "", "dark") == -1);
+    CHECK(settings_set(&st, "a b", "dark") == -1);
+    CHECK(settings_set(&st, "k", "") == -1);
+    CHECK(settings_set(&st, "k", "a b") == -1);
+    CHECK(settings_set(&st, "k", "a=b") == -1);
+    CHECK(settings_set(&st, "abcdefghijklmnop", "v") == -1);
+    CHECK(settings_set(&st, "k", "0123456789012345678901234567890123") == -1);
+    CHECK(settings_get(&st, "theme") != NULL && settings_get(&st, "them") == NULL);
+    CHECK(settings_get(&st, "themes") == NULL);
+    {
+        char k[8];
+        for (n = 0; n < SETTINGS_MAX - 1; n++) {
+            k[0] = 'k';
+            k[1] = (char)('a' + n);
+            k[2] = '\0';
+            CHECK(settings_set(&st, k, "v") == 0);
+        }
+        CHECK(st.count == SETTINGS_MAX);
+        CHECK(settings_set(&st, "one_more", "v") == -1);
+        CHECK(settings_set(&st, "ka", "w") == 0 && strcmp(settings_get(&st, "ka"), "w") == 0);
+    }
+
+    /* Parsing: malformed lines skipped, valid ones kept. */
+    settings_init(&st);
+    CHECK(settings_parse(&st, text, strlen(text)) == 3);
+    CHECK(strcmp(settings_get(&st, "theme"), "light") == 0);
+    CHECK(strcmp(settings_get(&st, "host"), "bright_os") == 0);
+    CHECK(strcmp(settings_get(&st, "x"), "ok") == 0);
+    CHECK(settings_get(&st, "key") == NULL);
+    CHECK(settings_parse(&st, "theme=dark", 11) == 3);
+    CHECK(strcmp(settings_get(&st, "theme"), "dark") == 0);
+
+    /* Serialisation round trip, and a too-small buffer is refused. */
+    settings_init(&st);
+    CHECK(settings_set(&st, "theme", "dark") == 0);
+    CHECK(settings_set(&st, "host", "bright") == 0);
+    n = settings_serialize(&st, out, sizeof out);
+    CHECK(n == strlen("theme=dark\nhost=bright\n") && strcmp(out, "theme=dark\nhost=bright\n") == 0);
+    {
+        struct app_settings back;
+        settings_init(&back);
+        CHECK(settings_parse(&back, out, n) == 2);
+        CHECK(strcmp(settings_get(&back, "host"), "bright") == 0);
+    }
+    CHECK(settings_serialize(&st, out, 10) == 0);
+    settings_init(&st);
+    CHECK(settings_serialize(&st, out, 1) == 0 && out[0] == '\0');
+
+    /* Command splitting. */
+    CHECK(term_split("  set  theme dark  ", cmd, sizeof cmd, arg, sizeof arg) == 0);
+    CHECK(strcmp(cmd, "set") == 0 && strcmp(arg, "theme dark") == 0);
+    CHECK(term_split("ls", cmd, sizeof cmd, arg, sizeof arg) == 0);
+    CHECK(strcmp(cmd, "ls") == 0 && arg[0] == '\0');
+    CHECK(term_split("   ", cmd, sizeof cmd, arg, sizeof arg) == -1);
+    CHECK(term_split("verylongcommandname_x", cmd, 8, arg, sizeof arg) == -1);
+    CHECK(term_split("cat abcdefghijklmnop", cmd, sizeof cmd, arg, 8) == -1);
+
+    /* Glyph lookup and bits. */
+    CHECK(text_glyph_index(' ') == 0);
+    CHECK(text_glyph_index('!') == 1);
+    CHECK(text_glyph_index('A') == 33);
+    CHECK(text_glyph_index('~') == 94);
+    CHECK(text_glyph_index('\n') == text_glyph_index('?'));
+    CHECK(text_bit(0x80, 0) == 1 && text_bit(0x80, 1) == 0);
+    CHECK(text_bit(0x01, 7) == 1 && text_bit(0x01, 6) == 0);
+    CHECK(text_bit(0xff, 8) == 0);
+}
+
 int main(void)
 {
     test_empty_map();
@@ -983,6 +1077,7 @@ int main(void)
     test_exec_and_listing();
     test_sha256_and_packages();
     test_gfx_core();
+    test_apps_core();
 
     printf("unit: %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

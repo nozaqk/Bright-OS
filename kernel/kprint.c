@@ -7,6 +7,21 @@ void kputs(const char *s)
     bright_serial_puts(s);
 }
 
+uint64_t kprint_lock(void)
+{
+    uint64_t flags;
+
+    __asm__ volatile("pushfq\n\tpopq %0\n\tcli" : "=r"(flags) : : "memory");
+    return flags;
+}
+
+void kprint_unlock(uint64_t saved)
+{
+    if (saved & (1ULL << 9)) { /* IF was set before the lock */
+        __asm__ volatile("sti" : : : "memory");
+    }
+}
+
 void kput_dec(uint64_t value)
 {
     char buf[21];

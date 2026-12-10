@@ -1,5 +1,5 @@
 #!/bin/sh
-# Bright OS 0.0.12 QEMU boot test.
+# Bright OS 0.0.13 QEMU boot test.
 #
 # Builds the image, places BOOTX64.EFI and KERNEL.BIN on a FAT ESP, boots it under
 # OVMF in QEMU, waits for the kernel's milestone marker on the serial port, then
@@ -17,7 +17,7 @@ TIMEOUT="${QEMU_TIMEOUT:-120}"
 QEMU_MEM="${QEMU_MEM:-256M}"
 ESP="$BUILD/esp.img"
 LOG="$BUILD/qemu-serial.log"
-DONE_MARKER="controlled halt: milestone 0.0.12 complete"
+DONE_MARKER="controlled halt: milestone 0.0.13 complete"
 DISK="$BUILD/disk.img"
 
 for tool in qemu-system-x86_64 mformat mmd mcopy dd make grep; do
@@ -92,10 +92,10 @@ for f in "$BUILD/BOOTX64.EFI" "$BUILD/KERNEL.BIN"; do
 done
 
 echo "--- boot log ($LOG, QEMU memory $QEMU_MEM)"
-check "Bright Boot 0.0.12: starting"
+check "Bright Boot 0.0.13: starting"
 check "Bright Boot: kernel loaded at 0x200000"
-check "Bright OS 0.0.12 kernel"
-check "boot info: OK (layout 3, loader 0.0.12)"
+check "Bright OS 0.0.13 kernel"
+check "boot info: OK (layout 3, loader 0.0.13)"
 check "kernel image: loaded at 0x0000000000200000"
 check_re "cpu vendor: [A-Za-z]{12}"
 check_re "cpu brand: [^ ].*"
@@ -156,9 +156,19 @@ check "hello package 1.0 file"
 check "pkg: removed hello 1.0 (2 files)"
 check "exec: hello: not found"
 check_re "desktop: framebuffer [0-9]+x[0-9]+ 32bpp, (BGR|RGB), stride [0-9]+ pixels"
-check "wm: raise PASS (focus 1, 2 windows)"
+check "wm: raise PASS (focus 1, 4 windows)"
 check "gfx: pixel readback PASS"
-check "desktop: session ready, background, taskbar and 2 windows drawn"
+check_re "text: glyph 'F' readback PASS \\([0-9]+ pixels\\)"
+check_re "app files: settings +24 B"
+check "app terminal: > get theme"
+check "app terminal: theme = light"
+check "app terminal: saved theme=dark"
+check "app terminal: theme = dark"
+check "app terminal: unknown command: nosuch"
+check "app settings: theme = dark"
+check_re "app monitor: memory: [0-9]+ MiB free"
+check "terminal: script ran, theme set to dark"
+check "desktop: session ready, taskbar and 4 windows drawn"
 check "$DONE_MARKER"
 
 if [ -f "$LOG" ] && grep -qF "KERNEL PANIC" "$LOG"; then
@@ -167,7 +177,7 @@ if [ -f "$LOG" ] && grep -qF "KERNEL PANIC" "$LOG"; then
 fi
 
 if [ "$fail" -eq 0 ]; then
-    echo "RESULT: PASS (QEMU+OVMF boot, milestone 0.0.12, memory $QEMU_MEM)"
+    echo "RESULT: PASS (QEMU+OVMF boot, milestone 0.0.13, memory $QEMU_MEM)"
 else
     echo "RESULT: FAIL — see $LOG"
 fi
