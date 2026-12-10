@@ -4,6 +4,7 @@
 #include "fs.h"
 #include "fs_core.h"
 #include "kprint.h"
+#include "security.h"
 #include "sha256.h"
 
 /* Repository images embedded from the build (see the Makefile). */
@@ -18,11 +19,19 @@ extern const uint8_t _binary_catalog_txt_end[];
 /* Non-zero magic keeps this object in .data (the kernel must not use .bss). */
 static struct {
     uint64_t magic;
+    const struct sec_policy *policy;
+    const char *subject;
     uint8_t file[BPK_MAX_FILE_BYTES];
     char catalog[1024];
     char registry[1024];
     char registry_new[1024];
 } g_pkg = { .magic = 0x504B470000000001ULL };
+
+void pkg_set_policy(const struct sec_policy *policy, const char *subject)
+{
+    g_pkg.policy = policy;
+    g_pkg.subject = subject;
+}
 
 static int str_eq(const char *a, const char *b)
 {
@@ -112,6 +121,9 @@ int pkg_install(const char *name)
     size_t pos = 0;
     size_t i;
     int same_version = 0;
+    int was_installed = 0;
+    char installed_ver[BPK_NAME_FIELD];
+    enum sec_decision decision;
     int cat_len;
     int size;
     int reg_len;
@@ -150,6 +162,10 @@ int pkg_install(const char *name)
     /* Which files does this package own now, and is it already installed at this version? */
     while ((r = bpk_registry_next(g_pkg.registry, (size_t)reg_len, &pos, p, v, f)) == 1) {
         if (str_eq(p, name)) {
+            if (!was_installed) {
+                str_copy(installed_ver, v);
+                was_installed = 1;
+            }
             if (str_eq(v, ce.version)) same_version = 1;
             if (nold < BPK_MAX_FILES) str_copy(old_files[nold], f);
             nold++;
@@ -164,6 +180,25 @@ int pkg_install(const char *name)
         kputs("\n");
         return PKG_OK;
     }
+
+    /* Policy (ADR 0016): the subject needs the install grant, and the trust rule applies. */
+    if (g_pkg.policy == NULL || g_pkg.subject == NULL) {
+        decision = SEC_DENY_PERMISSION;
+    } else {
+        decision = sec_install_decision(g_pkg.policy, g_pkg.subject, was_installed ? installed_ver : NULL,
+                                        ce.version, 1, 0);
+    }
+    if (decision != SEC_ALLOW) {
+        (void)sec_audit_record(g_pkg.subject != NULL ? g_pkg.subject : "unknown", "install",
+                               sec_decision_name(decision), name);
+        kputs("security: install denied (");
+        kputs(sec_decision_name(decision));
+        kputs("): ");
+        kputs(name);
+        kputs("\n");
+        return PKG_E_PERMISSION;
+    }
+    (void)sec_audit_record(g_pkg.subject, "install", "allow", name);
 
     /* A new file may not replace a file that another package or the user owns. */
     for (i = 0; i < pkg.count; i++) {
@@ -245,6 +280,13 @@ int pkg_remove(const char *name)
     size_t i;
     int reg_len;
     int r;
+    if (g_pkg.policy == NULL || g_pkg.subject == NULL ||
+        !sec_allowed(g_pkg.policy, g_pkg.subject, SEC_OP_PKG_INSTALL)) {
+        (void)sec_audit_record(g_pkg.subject != NULL ? g_pkg.subject : "unknown", "remove",
+                               "deny-permission", name);
+        return PKG_E_PERMISSION;
+    }
+    (void)sec_audit_record(g_pkg.subject, "remove", "allow", name);
 
     if (!bpk_name_ok(name)) return PKG_E_ARG;
     reg_len = read_file(REGISTRY_FILE, g_pkg.registry, sizeof(g_pkg.registry));

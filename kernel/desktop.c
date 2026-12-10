@@ -9,6 +9,7 @@
 #include "font.h"
 #include "apps_core.h"
 #include "../common/bootinfo.h"
+#include "security.h"
 
 #define DESK_MIN_WIDTH   640u
 #define DESK_MIN_HEIGHT  480u
@@ -135,7 +136,7 @@ static void draw_window(const struct gfx_surface *s, const struct win_info *w, i
 }
 
 int desktop_session(const struct gfx_surface *s, const struct app_facts *facts,
-                    struct app_settings *settings)
+                    struct app_settings *settings, const struct sec_policy *policy)
 {
     uint32_t fmt = s->format;
     uint32_t c_back = gfx_color_pack(0x1e, 0x3a, 0x5f, fmt);
@@ -196,8 +197,14 @@ int desktop_session(const struct gfx_surface *s, const struct app_facts *facts,
     text_draw(s, bar, 8, h - DESK_TASKBAR_H + 8, "Bright OS 0.0.13", c_white, c_bar);
 
     /* Application content. Terminal first: it may change the settings the view shows. */
-    apps_files(&files);
-    apps_terminal(settings, facts, &term);
+    if (sec_allowed(policy, "files", SEC_OP_FS_READ)) {
+        apps_files(&files);
+    } else {
+        files.count = 0;
+        fmt_copy(files.line[0], APP_LINE_MAX, "access denied (fs-read)");
+        files.count = 1;
+    }
+    apps_terminal(policy, settings, facts, &term);
     apps_settings_view(settings, &sview);
     apps_monitor(facts, &mon);
     if (!value_is(settings_get(settings, "theme"), "dark")) {

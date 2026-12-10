@@ -9,6 +9,7 @@
 #include <stdint.h>
 
 #include "ai_core.h"
+#include "security_core.h"
 #include "apps_core.h"
 #include "pmm.h"
 
@@ -45,13 +46,11 @@ void apps_files(struct app_text *out);
 void apps_settings_view(const struct app_settings *s, struct app_text *out);
 void apps_monitor(const struct app_facts *f, struct app_text *out);
 
-/* Appends a decision to the audit file (ADR 0014). Keeps the newest 512 bytes. */
-void apps_audit_record(const char *app, const char *capability, enum ai_verdict v, const char *provider);
-
-/* Number of decisions in the audit file. */
-uint32_t apps_audit_count(void);
-
-/* Runs the fixed terminal script (no keyboard yet) and keeps the last lines. */
-void apps_terminal(struct app_settings *s, const struct app_facts *f, struct app_text *out);
+/*
+ * Runs the fixed terminal script (no keyboard yet) and keeps the last lines. Every gated
+ * operation is checked against pol and audited (ADR 0016).
+ */
+void apps_terminal(const struct sec_policy *pol, struct app_settings *s, const struct app_facts *f,
+                   struct app_text *out);
 
 #endif

@@ -24,6 +24,7 @@
 #include "kernel/gfx_core.h"
 #include "kernel/apps_core.h"
 #include "kernel/ai_core.h"
+#include "kernel/security_core.h"
 #include "common/bootinfo.h"
 
 static int checks;
@@ -1110,6 +1111,85 @@ static void test_ai_core(void)
     CHECK(ai_respond(&p[0], out, 5) == 0);
 }
 
+static void test_security_core(void)
+{
+    struct sec_policy p;
+    int c = 99;
+
+    /* Policy: add, duplicate, full, invalid names, default deny. */
+    sec_policy_init(&p);
+    CHECK(sec_policy_add(&p, "terminal", SEC_OP_FS_READ | SEC_OP_AI_QUERY) == 0);
+    CHECK(sec_policy_add(&p, "terminal", SEC_OP_FS_READ) == -1);
+    CHECK(sec_policy_add(&p, "", SEC_OP_FS_READ) == -1);
+    CHECK(sec_policy_add(&p, "sixteen_chars_xx", SEC_OP_FS_READ) == -1);
+    CHECK(sec_policy_add(&p, "fifteen_chars_x", SEC_OP_FS_READ) == 0);
+    CHECK(sec_allowed(&p, "terminal", SEC_OP_FS_READ) == 1);
+    CHECK(sec_allowed(&p, "terminal", SEC_OP_AI_QUERY) == 1);
+    CHECK(sec_allowed(&p, "terminal", SEC_OP_FS_READ | SEC_OP_FS_WRITE) == 0);
+    CHECK(sec_allowed(&p, "terminal", SEC_OP_AI_CLOUD) == 0);
+    CHECK(sec_allowed(&p, "terminal", 0) == 0);
+    CHECK(sec_allowed(&p, "unknown", SEC_OP_FS_READ) == 0);
+    CHECK(sec_allowed(&p, "terminal_x", SEC_OP_FS_READ) == 0);
+    {
+        char name[8];
+        size_t k;
+        for (k = 2; k < SEC_MAX_SUBJECTS; k++) {
+            name[0] = 's';
+            name[1] = (char)('a' + k);
+            name[2] = '\0';
+            CHECK(sec_policy_add(&p, name, 0) == 0);
+        }
+        CHECK(p.n == SEC_MAX_SUBJECTS);
+        CHECK(sec_policy_add(&p, "extra", 0) == -1);
+    }
+
+    /* Version comparison: numeric, not lexical; missing parts are zero. */
+    CHECK(sec_version_cmp("1.10", "1.9", &c) == 0 && c == 1);
+    CHECK(sec_version_cmp("1.9", "1.10", &c) == 0 && c == -1);
+    CHECK(sec_version_cmp("1.0", "1", &c) == 0 && c == 0);
+    CHECK(sec_version_cmp("0.0.15", "0.0.14", &c) == 0 && c == 1);
+    CHECK(sec_version_cmp("2", "1.9.9", &c) == 0 && c == 1);
+    CHECK(sec_version_cmp("1..2", "1", &c) == -1);
+    CHECK(sec_version_cmp("", "1", &c) == -1);
+    CHECK(sec_version_cmp("1.a", "1", &c) == -1);
+    CHECK(sec_version_cmp("1.", "1", &c) == -1);
+    CHECK(sec_version_cmp("1.2.3.4.5.6.7.8.9", "1", &c) == -1);
+    CHECK(sec_version_cmp("1234567890", "1", &c) == -1);
+    CHECK(sec_version_cmp("1.2.3.4.5.6.7.8", "1.2.3.4.5.6.7.8", &c) == 0 && c == 0);
+
+    /* Newer: rollback and equal versions refused; no installed version accepts any valid one. */
+    CHECK(sec_version_newer("1.1", "1.0") == 1);
+    CHECK(sec_version_newer("1.0", "1.0") == 0);
+    CHECK(sec_version_newer("1.0", "1.1") == 0);
+    CHECK(sec_version_newer("1.0", NULL) == 1);
+    CHECK(sec_version_newer("1.0", "") == 1);
+    CHECK(sec_version_newer("bad", NULL) == 0);
+    CHECK(sec_version_newer("1.0", "bad") == 0);
+
+    /* Install decision: order of checks and each denial. */
+    sec_policy_init(&p);
+    CHECK(sec_policy_add(&p, "installer", SEC_OP_PKG_INSTALL | SEC_OP_PKG_UNSIGNED) == 0);
+    CHECK(sec_policy_add(&p, "signed_only", SEC_OP_PKG_INSTALL) == 0);
+    CHECK(sec_policy_add(&p, "reader", SEC_OP_FS_READ) == 0);
+    CHECK(sec_install_decision(&p, "installer", NULL, "1.0", 1, 0) == SEC_ALLOW);
+    CHECK(sec_install_decision(&p, "installer", "1.0", "1.1", 1, 0) == SEC_ALLOW);
+    CHECK(sec_install_decision(&p, "installer", "1.1", "1.0", 1, 0) == SEC_DENY_VERSION);
+    CHECK(sec_install_decision(&p, "installer", "1.0", "1.0", 1, 0) == SEC_DENY_VERSION);
+    CHECK(sec_install_decision(&p, "installer", NULL, "1.0", 0, 0) == SEC_DENY_DIGEST);
+    CHECK(sec_install_decision(&p, "reader", NULL, "1.0", 1, 0) == SEC_DENY_PERMISSION);
+    CHECK(sec_install_decision(&p, "nobody", NULL, "1.0", 1, 0) == SEC_DENY_PERMISSION);
+    CHECK(sec_install_decision(&p, "signed_only", NULL, "1.0", 1, 0) == SEC_DENY_TRUST);
+    CHECK(sec_install_decision(&p, "signed_only", NULL, "1.0", 1, 1) == SEC_ALLOW);
+    /* Digest is checked before version, and permission before both. */
+    CHECK(sec_install_decision(&p, "reader", "2.0", "1.0", 0, 0) == SEC_DENY_PERMISSION);
+    CHECK(sec_install_decision(&p, "installer", "2.0", "1.0", 0, 0) == SEC_DENY_DIGEST);
+    CHECK(strcmp(sec_decision_name(SEC_DENY_TRUST), "deny-trust") == 0);
+    CHECK(strcmp(sec_decision_name(SEC_ALLOW), "allow") == 0);
+    CHECK(strcmp(sec_decision_name(SEC_DENY_DIGEST), "deny-digest") == 0);
+    CHECK(strcmp(sec_decision_name(SEC_DENY_VERSION), "deny-version") == 0);
+    CHECK(strcmp(sec_decision_name(SEC_DENY_PERMISSION), "deny-permission") == 0);
+}
+
 int main(void)
 {
     test_empty_map();
@@ -1140,6 +1220,7 @@ int main(void)
     test_gfx_core();
     test_apps_core();
     test_ai_core();
+    test_security_core();
 
     printf("unit: %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

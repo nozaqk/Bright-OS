@@ -2,3 +2,5 @@ build/
 *.o
 *.so
 *.log
+__pycache__/
+*.pyc
