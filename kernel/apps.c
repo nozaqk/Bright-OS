@@ -12,6 +12,15 @@
 #define SETTINGS_FILE   "settings"
 #define SETTINGS_BYTES  512
 
+#define AUDIT_FILE      "audit"
+#define AUDIT_KEEP      512u
+#define AUDIT_BUF       (AUDIT_KEEP + 128u)
+
+static void memcpy_local(uint8_t *dst, const char *src, size_t n);
+
+/* Permissions granted to the Terminal (ADR 0014): local queries only. */
+#define TERMINAL_GRANTS AI_PERM_QUERY
+
 /* Appends text to a line buffer, truncating at its capacity. */
 struct line_builder {
     char *p;
@@ -82,6 +91,50 @@ int apps_save_settings(const struct app_settings *s)
         return -1;
     }
     return bfs_write_file(SETTINGS_FILE, (const uint8_t *)buf, (uint32_t)n) == BFS_OK ? 0 : -1;
+}
+
+void apps_audit_record(const char *app, const char *capability, enum ai_verdict v, const char *provider)
+{
+    uint8_t data[AUDIT_BUF];
+    char line[96];
+    int n;
+    size_t ll;
+    size_t total;
+    size_t start;
+
+    ll = ai_audit_line(app, capability, v, provider, line, sizeof line);
+    if (ll == 0) {
+        return;
+    }
+    n = bfs_read_file(AUDIT_FILE, data, AUDIT_KEEP);
+    if (n < 0) {
+        n = 0;
+    }
+    memcpy_local(data + n, line, ll);
+    total = (size_t)n + ll;
+    start = 0;
+    if (total > AUDIT_KEEP) {
+        start = total - AUDIT_KEEP;
+        while (start < total && data[start - 1] != '\n') {
+            start++;
+        }
+    }
+    (void)bfs_write_file(AUDIT_FILE, data + start, (uint32_t)(total - start));
+}
+
+uint32_t apps_audit_count(void)
+{
+    uint8_t data[AUDIT_KEEP];
+    int n = bfs_read_file(AUDIT_FILE, data, sizeof data);
+    uint32_t lines = 0;
+    int i;
+
+    for (i = 0; i < n; i++) {
+        if (data[i] == '\n') {
+            lines++;
+        }
+    }
+    return lines;
 }
 
 void apps_collect_facts(struct app_facts *f, const BrightPmm *pmm)
@@ -210,6 +263,8 @@ static const char *const g_script[] = {
     "ls",
     "mem",
     "uptime",
+    "ask what is bright",
+    "cloud ask what is bright",
     "nosuch",
 };
 
@@ -227,6 +282,43 @@ static void line_set(struct line_builder *b, char *buf)
     b->p = buf;
     b->cap = APP_LINE_MAX;
     b->n = 0;
+}
+
+static void memcpy_local(uint8_t *dst, const char *src, size_t n)
+{
+    size_t i;
+
+    for (i = 0; i < n; i++) {
+        dst[i] = (uint8_t)src[i];
+    }
+}
+
+/* ask <text> (local) and cloud ask <text> (cloud), routed and audited (ADR 0014). */
+static void run_ai(struct app_text *out, struct line_builder *b, char *buf,
+                   const char *cmd, const char *arg, int cloud)
+{
+    struct ai_provider prov[AI_MAX_PROVIDERS];
+    size_t n = ai_default_providers(prov, AI_MAX_PROVIDERS);
+    size_t idx = 0;
+    enum ai_verdict v;
+    char reply[APP_LINE_MAX];
+    const char *capname = cloud ? "cloud" : "query";
+
+    (void)cmd;
+    (void)arg;
+    v = ai_route(prov, n, TERMINAL_GRANTS, AI_CAP_TEXT, cloud, &idx);
+    apps_audit_record("terminal", capname, v, v == AI_ALLOW ? prov[idx].name : NULL);
+    if (v == AI_ALLOW && ai_respond(&prov[idx], reply, sizeof reply) > 0) {
+        line_set(b, buf);
+        lb_str(b, "ai: ");
+        lb_str(b, reply);
+    } else {
+        line_set(b, buf);
+        lb_str(b, "ai: denied (");
+        lb_str(b, ai_verdict_name(v));
+        lb_str(b, ")");
+    }
+    text_add(out, b);
 }
 
 static void run_command(struct app_settings *s, const struct app_facts *f, struct app_text *out,
@@ -300,6 +392,16 @@ static void run_command(struct app_settings *s, const struct app_facts *f, struc
         lb_dec(&b, f->uptime_ticks / 1000);
         lb_str(&b, " s");
         text_add(out, &b);
+    } else if (streq(cmd, "ask")) {
+        run_ai(out, &b, buf, cmd, arg, 0);
+    } else if (streq(cmd, "cloud")) {
+        char sub[8];
+        char text[APP_LINE_MAX];
+        if (term_split(arg, sub, sizeof sub, text, sizeof text) == 0 && streq(sub, "ask")) {
+            run_ai(out, &b, buf, cmd, text, 1);
+        } else {
+            add_line(out, "usage: cloud ask <text>");
+        }
     } else {
         line_set(&b, buf);
         lb_str(&b, "unknown command: ");
@@ -327,4 +429,6 @@ void apps_terminal(struct app_settings *s, const struct app_facts *f, struct app
             add_line(out, local.line[i]);
         }
     }
+    kput_dec(apps_audit_count());
+    kputs(" audit entries\n");
 }
