@@ -25,6 +25,7 @@
 #include "kernel/apps_core.h"
 #include "kernel/ai_core.h"
 #include "kernel/security_core.h"
+#include "kernel/install_core.h"
 #include "common/bootinfo.h"
 
 static int checks;
@@ -1190,6 +1191,90 @@ static void test_security_core(void)
     CHECK(strcmp(sec_decision_name(SEC_DENY_PERMISSION), "deny-permission") == 0);
 }
 
+static void test_install_core(void)
+{
+    struct sys_record r;
+    char buf[256];
+    size_t n;
+    const char *fresh = "state=fresh\nversion=0.0.17\n";
+    const char *ready = "state=ready\nversion=0.0.17\n";
+    const char *staged = "state=staged\nversion=0.0.17\nprevious=0.0.16\ncandidate=0.0.18\ntrials=2\n";
+
+    /* Parsing: valid states, then rejections. */
+    CHECK(sys_record_parse(&r, fresh, strlen(fresh)) == 0 && r.state == SYS_STATE_FRESH);
+    CHECK(strcmp(r.version, "0.0.17") == 0 && r.candidate[0] == '\0');
+    CHECK(sys_record_parse(&r, ready, strlen(ready)) == 0 && r.state == SYS_STATE_READY);
+    CHECK(sys_record_parse(&r, staged, strlen(staged)) == 0 && r.state == SYS_STATE_STAGED);
+    CHECK(strcmp(r.previous, "0.0.16") == 0 && strcmp(r.candidate, "0.0.18") == 0 && r.trials == 2);
+    CHECK(sys_record_parse(&r, "state=ready\n\nversion=1\n", 23) == 0);
+    CHECK(sys_record_parse(&r, "version=0.0.17\n", 15) == -1);
+    CHECK(sys_record_parse(&r, "state=ready\n", 12) == -1);
+    CHECK(sys_record_parse(&r, "state=ready\nversion=\n", 21) == -1);
+    CHECK(sys_record_parse(&r, "state=ready\nversion=1\nstate=fresh\n", 33) == -1);
+    CHECK(sys_record_parse(&r, "state=bogus\nversion=1\n", 22) == -1);
+    CHECK(sys_record_parse(&r, "state=ready\nversion=1\nextra=x\n", 30) == -1);
+    CHECK(sys_record_parse(&r, "state=ready\nversion=1\nversion=2\n", 32) == -1);
+    CHECK(sys_record_parse(&r, "state=ready\nversion=1\ntrials=x\n", 31) == -1);
+    CHECK(sys_record_parse(&r, "state=ready\nversion=1\nnoequals\n", 31) == -1);
+    CHECK(sys_record_parse(&r, "state=ready\nversion=0123456789abcdef\n", 37) == -1);
+    CHECK(sys_record_parse(&r, "state=staged\nversion=1\nprevious=0\n", 34) == -1);
+    CHECK(sys_record_parse(&r, "state=ready\nversion=1\ncandidate=2\n", 34) == -1);
+    CHECK(sys_record_parse(&r, "state=ready\nversion=1\nprevious=0\ncandidate=\n", 40) == -1);
+
+    /* Serialisation round trip, and a small buffer is refused. */
+    sys_record_fresh(&r, "0.0.17");
+    n = sys_record_serialize(&r, buf, sizeof buf);
+    CHECK(n == strlen(fresh) && strcmp(buf, fresh) == 0);
+    CHECK(sys_record_parse(&r, staged, strlen(staged)) == 0);
+    n = sys_record_serialize(&r, buf, sizeof buf);
+    CHECK(n == strlen(staged) && strcmp(buf, staged) == 0);
+    CHECK(sys_record_serialize(&r, buf, 10) == 0);
+    CHECK(sys_record_serialize(&r, buf, 0) == 0);
+    {
+        struct sys_record back;
+        CHECK(sys_record_parse(&back, buf, n) == 0 && back.trials == 2);
+    }
+
+    /* Boot plan. */
+    sys_record_fresh(&r, "0.0.17");
+    CHECK(sys_plan_boot(&r, 0, 0) == SYS_ACT_INSTALL);
+    CHECK(sys_plan_boot(&r, 1, 0) == SYS_ACT_RECOVERY);
+    CHECK(sys_plan_boot(&r, 1, 1) == SYS_ACT_FIRST_BOOT);
+    r.state = SYS_STATE_READY;
+    CHECK(sys_plan_boot(&r, 1, 1) == SYS_ACT_READY);
+    CHECK(sys_stage(&r, "0.0.18", 1) == 0);
+    CHECK(sys_plan_boot(&r, 1, 1) == SYS_ACT_TRIAL);
+    CHECK(sys_trial(&r) == 1 && sys_trial(&r) == 2 && sys_trial(&r) == 3);
+    CHECK(sys_plan_boot(&r, 1, 1) == SYS_ACT_ROLLBACK);
+
+    /* Staging: only newer, digest-verified, and only when nothing is staged. */
+    sys_record_fresh(&r, "0.0.17");
+    r.state = SYS_STATE_READY;
+    CHECK(sys_stage(&r, "0.0.17", 1) == -1);
+    CHECK(sys_stage(&r, "0.0.16", 1) == -1);
+    CHECK(sys_stage(&r, "0.0.18", 0) == -1);
+    CHECK(sys_stage(&r, "bad", 1) == -1);
+    CHECK(sys_stage(&r, "", 1) == -1);
+    CHECK(sys_stage(&r, "0.0.18", 1) == 0);
+    CHECK(sys_stage(&r, "0.0.19", 1) == -1);
+    CHECK(strcmp(r.previous, "0.0.17") == 0);
+
+    /* Commit makes the candidate the release; rollback returns to the previous one. */
+    CHECK(sys_commit(&r) == 0 && r.state == SYS_STATE_READY);
+    CHECK(strcmp(r.version, "0.0.18") == 0 && r.candidate[0] == '\0');
+    CHECK(sys_commit(&r) == -1 && sys_rollback(&r) == -1);
+    CHECK(sys_stage(&r, "0.0.19", 1) == 0);
+    CHECK(sys_rollback(&r) == 0 && r.state == SYS_STATE_READY && r.trials == 0);
+    CHECK(strcmp(r.version, "0.0.18") == 0 && r.candidate[0] == '\0');
+
+    CHECK(strcmp(sys_action_name(SYS_ACT_ROLLBACK), "rollback") == 0);
+    CHECK(strcmp(sys_action_name(SYS_ACT_INSTALL), "install") == 0);
+    CHECK(strcmp(sys_action_name(SYS_ACT_RECOVERY), "recovery") == 0);
+    CHECK(strcmp(sys_action_name(SYS_ACT_FIRST_BOOT), "first-boot") == 0);
+    CHECK(strcmp(sys_action_name(SYS_ACT_READY), "ready") == 0);
+    CHECK(strcmp(sys_action_name(SYS_ACT_TRIAL), "trial") == 0);
+}
+
 int main(void)
 {
     test_empty_map();
@@ -1221,6 +1306,7 @@ int main(void)
     test_apps_core();
     test_ai_core();
     test_security_core();
+    test_install_core();
 
     printf("unit: %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

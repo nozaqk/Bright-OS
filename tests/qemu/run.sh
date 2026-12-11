@@ -1,5 +1,5 @@
 #!/bin/sh
-# Bright OS 0.0.16 QEMU boot test.
+# Bright OS 0.0.17 QEMU boot test.
 #
 # Builds the image, places BOOTX64.EFI and KERNEL.BIN on a FAT ESP, boots it under
 # OVMF in QEMU, waits for the kernel's milestone marker on the serial port, then
@@ -17,7 +17,7 @@ TIMEOUT="${QEMU_TIMEOUT:-120}"
 QEMU_MEM="${QEMU_MEM:-256M}"
 ESP="$BUILD/esp.img"
 LOG="$BUILD/qemu-serial.log"
-DONE_MARKER="controlled halt: milestone 0.0.16 complete"
+DONE_MARKER="controlled halt: milestone 0.0.17 complete"
 DISK="$BUILD/disk.img"
 
 for tool in qemu-system-x86_64 mformat mmd mcopy dd make grep; do
@@ -92,10 +92,10 @@ for f in "$BUILD/BOOTX64.EFI" "$BUILD/KERNEL.BIN"; do
 done
 
 echo "--- boot log ($LOG, QEMU memory $QEMU_MEM)"
-check "Bright Boot 0.0.16: starting"
+check "Bright Boot 0.0.17: starting"
 check "Bright Boot: kernel loaded at 0x200000"
-check "Bright OS 0.0.16 kernel"
-check "boot info: OK (layout 3, loader 0.0.16)"
+check "Bright OS 0.0.17 kernel"
+check "boot info: OK (layout 3, loader 0.0.17)"
 check "kernel image: loaded at 0x0000000000200000"
 check_re "cpu vendor: [A-Za-z]{12}"
 check_re "cpu brand: [^ ].*"
@@ -181,6 +181,14 @@ check "security: install denied (deny-permission): hello"
 check "audit: reader install deny-permission hello"
 check "audit: installer install allow hello"
 check "audit: installer remove allow hello"
+check "installer: fresh volume, installed 0.0.17"
+check "first boot: setup complete"
+check "update: staged 0.0.18 (payload hello.bpk matches its catalogue digest, simulated release)"
+check "update: trial boot 0.0.18"
+check "update: attempt 1 of 3"
+check "update: attempt 3 of 3"
+check "recovery: staged 0.0.18 failed its trial boots, rolled back to 0.0.17"
+check "update: rollback restored 0.0.17 PASS"
 check "$DONE_MARKER"
 
 if [ -f "$LOG" ] && grep -qF "KERNEL PANIC" "$LOG"; then
@@ -189,7 +197,7 @@ if [ -f "$LOG" ] && grep -qF "KERNEL PANIC" "$LOG"; then
 fi
 
 if [ "$fail" -eq 0 ]; then
-    echo "RESULT: PASS (QEMU+OVMF boot, milestone 0.0.16, memory $QEMU_MEM)"
+    echo "RESULT: PASS (QEMU+OVMF boot, milestone 0.0.17, memory $QEMU_MEM)"
 else
     echo "RESULT: FAIL — see $LOG"
 fi

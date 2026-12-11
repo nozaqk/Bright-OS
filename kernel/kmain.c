@@ -38,6 +38,7 @@
 #include "desktop.h"
 #include "apps.h"
 #include "security.h"
+#include "install.h"
 #include "user.h"
 #include "service.h"
 
@@ -209,6 +210,7 @@ __attribute__((noreturn)) void kmain(const BrightBootInfo *info)
     BrightPageTables pt;
     int fb_mapped = 0;
     struct sec_policy policy;
+    struct sys_record sysrec;
     uint64_t bitmap_phys;
     uint64_t bitmap_bytes;
     uint64_t idt_frame;
@@ -474,6 +476,11 @@ __attribute__((noreturn)) void kmain(const BrightBootInfo *info)
         }
     }
 
+    /* Installer (ADR 0017): system record on the volume; first boot or normal boot. */
+    if (install_boot(&sysrec) == SYS_ACT_RECOVERY) {
+        kputs("installer: recovery mode, no system changes this boot\n");
+    }
+
     /* Network (ADR 0009): read the MAC, then resolve the gateway over ARP. */
     {
         uint8_t mac[6];
@@ -611,6 +618,10 @@ __attribute__((noreturn)) void kmain(const BrightBootInfo *info)
             kpanic("security: install by an application without the grant was not refused");
         }
         pkg_set_policy(&policy, "installer");
+    }
+    /* Update trials (ADR 0017): stage a simulated release, trial it, roll it back. */
+    if (sysrec.state == SYS_STATE_READY && install_update_trial_demo(&sysrec) != 0) {
+        kpanic("installer: update trial demo failed");
     }
     if (pkg_selftest() != 0) {
         kpanic("pkg: tamper test failed");
