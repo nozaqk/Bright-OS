@@ -23,6 +23,12 @@ COMMANDS = [
     "ask what is bright",
     "run echo tool-ok",
     "bogus",
+    "disks",
+    "install",
+    "install erase qemu harddisk 8191",
+    "disks",
+    "install erase qemu harddisk 8192",
+    "disks",
     "audit",
     "exit",
 ]

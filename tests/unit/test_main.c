@@ -29,6 +29,7 @@
 #include "kernel/ps2_core.h"
 #include "kernel/shell_core.h"
 #include "kernel/gpt_core.h"
+#include "kernel/disk_core.h"
 #include "common/bootinfo.h"
 
 static int checks;
@@ -1385,6 +1386,79 @@ static void test_gpt_core(void)
     CHECK(gpt_write_allowed(parts + 1, 1, 4096, 1) == 0);
 }
 
+static void test_disk_install_core(void)
+{
+    char phrase[DISK_PHRASE_MAX];
+    struct gpt_spec specs[2];
+    uint8_t mbr[GPT_SECTOR], pri[GPT_SECTOR], bak[GPT_SECTOR];
+    uint8_t ents[GPT_MAX_ENTRIES * GPT_ENTRY_MIN];
+    struct gpt_header hp, hb;
+    struct gpt_part part;
+    uint64_t sectors = 8192;
+    size_t len;
+
+    /* The phrase names the model and the sector count. */
+    len = disk_install_phrase("QEMU HARDDISK", sectors, phrase, sizeof phrase);
+    CHECK(len == strlen("erase QEMU HARDDISK 8192"));
+    CHECK(strcmp(phrase, "erase QEMU HARDDISK 8192") == 0);
+    CHECK(disk_install_phrase("X", 0, phrase, sizeof phrase) > 0 && strcmp(phrase, "erase X 0") == 0);
+    CHECK(disk_install_phrase("QEMU HARDDISK", sectors, phrase, 10) == 0);
+
+    /* Confirmation: exact phrase, ignoring case and outer spaces; anything else refused. */
+    CHECK(disk_confirm_matches("erase QEMU HARDDISK 8192", "erase QEMU HARDDISK 8192") == 1);
+    CHECK(disk_confirm_matches("  ERASE qemu harddisk 8192 ", "erase QEMU HARDDISK 8192") == 1);
+    CHECK(disk_confirm_matches("erase QEMU HARDDISK 8191", "erase QEMU HARDDISK 8192") == 0);
+    CHECK(disk_confirm_matches("erase QEMU  HARDDISK 8192", "erase QEMU HARDDISK 8192") == 0);
+    CHECK(disk_confirm_matches("", "erase QEMU HARDDISK 8192") == 0);
+    CHECK(disk_confirm_matches("erase", "erase QEMU HARDDISK 8192") == 0);
+    CHECK(disk_confirm_matches("erase QEMU HARDDISK 8192 now", "erase QEMU HARDDISK 8192") == 0);
+
+    /* Plan: ESP at 2048..4095, volume from 4096 to the last usable sector. */
+    CHECK(disk_plan(8191, specs) == -1);
+    CHECK(disk_plan(sectors, specs) == 0);
+    CHECK(specs[0].first == 2048 && specs[0].last == 4095 && strcmp(specs[0].name, "BRIGHT-ESP") == 0);
+    CHECK(specs[1].first == 4096 && specs[1].last == 8158 && strcmp(specs[1].name, "BRIGHT-VOL") == 0);
+
+    /* Write gate: only the table regions and the volume marker sector. */
+    CHECK(disk_install_write_allowed(sectors, 0) == 1);
+    CHECK(disk_install_write_allowed(sectors, 1) == 1);
+    CHECK(disk_install_write_allowed(sectors, 2) == 1);
+    CHECK(disk_install_write_allowed(sectors, 33) == 1);
+    CHECK(disk_install_write_allowed(sectors, 34) == 0);
+    CHECK(disk_install_write_allowed(sectors, 2048) == 0);
+    CHECK(disk_install_write_allowed(sectors, 4096) == 1);
+    CHECK(disk_install_write_allowed(sectors, 4097) == 0);
+    CHECK(disk_install_write_allowed(sectors, sectors - 33) == 1);
+    CHECK(disk_install_write_allowed(sectors, sectors - 34) == 0);
+    CHECK(disk_install_write_allowed(sectors, sectors - 1) == 1);
+    CHECK(disk_install_write_allowed(sectors, sectors) == 0);
+    CHECK(disk_install_write_allowed(4096, 1) == 0);
+
+    /* Built table: both headers parse, the entries verify, and the names read back. */
+    CHECK(gpt_build(sectors, specs, 2, mbr, pri, bak, ents) == 0);
+    CHECK(mbr[510] == 0x55 && mbr[511] == 0xAA && mbr[0x1C2] == 0xEE);
+    CHECK(gpt_header_parse(pri, &hp) == 0 && hp.my_lba == 1 && hp.alt_lba == sectors - 1);
+    CHECK(gpt_header_parse(bak, &hb) == 0 && hb.my_lba == sectors - 1 && hb.alt_lba == 1);
+    CHECK(hb.entries_lba == sectors - 33 && hp.entries_lba == 2);
+    CHECK(hp.entries_crc == hb.entries_crc);
+    CHECK(gpt_entries_verify(&hp, ents, sizeof ents) == 0);
+    CHECK(gpt_entry_parse(ents, 128, &part) == 1 && part.first == 2048 && part.last == 4095);
+    CHECK(strcmp(part.name, "BRIGHT-ESP") == 0);
+    CHECK(gpt_entry_parse(ents + 128, 128, &part) == 1 && part.first == 4096 && part.last == 8158);
+    CHECK(strcmp(part.name, "BRIGHT-VOL") == 0);
+    CHECK(gpt_entry_parse(ents + 256, 128, &part) == 0);
+
+    /* Invalid plans are refused: overlap, out of range, empty name. */
+    specs[1].first = 4000;
+    CHECK(gpt_build(sectors, specs, 2, mbr, pri, bak, ents) == -1);
+    specs[1].first = 4096;
+    specs[1].last = sectors;
+    CHECK(gpt_build(sectors, specs, 2, mbr, pri, bak, ents) == -1);
+    specs[1].last = 8158;
+    specs[1].name = "";
+    CHECK(gpt_build(sectors, specs, 2, mbr, pri, bak, ents) == -1);
+}
+
 static void test_ps2_and_shell_core(void)
 {
     struct ps2_state st;
@@ -1479,6 +1553,7 @@ int main(void)
     test_install_core();
     test_ps2_and_shell_core();
     test_gpt_core();
+    test_disk_install_core();
 
     printf("unit: %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

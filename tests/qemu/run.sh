@@ -1,5 +1,5 @@
 #!/bin/sh
-# Bright OS 0.0.19 QEMU boot test.
+# Bright OS 0.0.20 QEMU boot test.
 #
 # Builds the image, places BOOTX64.EFI and KERNEL.BIN on a FAT ESP, boots it under
 # OVMF in QEMU, waits for the kernel's milestone marker on the serial port, then
@@ -17,7 +17,7 @@ TIMEOUT="${QEMU_TIMEOUT:-120}"
 QEMU_MEM="${QEMU_MEM:-256M}"
 ESP="$BUILD/esp.img"
 LOG="$BUILD/qemu-serial.log"
-DONE_MARKER="controlled halt: milestone 0.0.19 complete"
+DONE_MARKER="controlled halt: milestone 0.0.20 complete"
 DISK="$BUILD/disk.img"
 
 for tool in qemu-system-x86_64 mformat mmd mcopy dd make grep python3; do
@@ -81,6 +81,10 @@ kill "$KPID" 2>/dev/null || true
 wait "$KPID" 2>/dev/null || true
 
 fail=0
+# The installer must have left a valid layout on the disk, checked independently of the kernel.
+if ! python3 -I "$ROOT/tests/qemu/check_sata.py" "$SATA"; then
+    fail=1
+fi
 check() {
     if [ -f "$LOG" ] && grep -qF -- "$1" "$LOG"; then
         echo "PASS: $1"
@@ -105,10 +109,10 @@ for f in "$BUILD/BOOTX64.EFI" "$BUILD/KERNEL.BIN"; do
 done
 
 echo "--- boot log ($LOG, QEMU memory $QEMU_MEM)"
-check "Bright Boot 0.0.19: starting"
+check "Bright Boot 0.0.20: starting"
 check "Bright Boot: kernel loaded at 0x200000"
-check "Bright OS 0.0.19 kernel"
-check "boot info: OK (layout 3, loader 0.0.19)"
+check "Bright OS 0.0.20 kernel"
+check "boot info: OK (layout 3, loader 0.0.20)"
 check "kernel image: loaded at 0x0000000000200000"
 check_re "cpu vendor: [A-Za-z]{12}"
 check_re "cpu brand: [^ ].*"
@@ -194,14 +198,14 @@ check "security: install denied (deny-permission): hello"
 check "audit: reader install deny-permission hello"
 check "audit: installer install allow hello"
 check "audit: installer remove allow hello"
-check "installer: fresh volume, installed 0.0.19"
+check "installer: fresh volume, installed 0.0.20"
 check "first boot: setup complete"
-check "update: staged 0.0.20 (payload hello.bpk matches its catalogue digest, simulated release)"
-check "update: trial boot 0.0.20"
+check "update: staged 0.0.21 (payload hello.bpk matches its catalogue digest, simulated release)"
+check "update: trial boot 0.0.21"
 check "update: attempt 1 of 3"
 check "update: attempt 3 of 3"
-check "recovery: staged 0.0.20 failed its trial boots, rolled back to 0.0.19"
-check "update: rollback restored 0.0.19 PASS"
+check "recovery: staged 0.0.21 failed its trial boots, rolled back to 0.0.20"
+check "update: rollback restored 0.0.20 PASS"
 check "shell: ready"
 check "shell> echo shell-ok"
 check_re "^shell-ok.?$"
@@ -219,7 +223,16 @@ check "gpt: partition BRIGHT-TEST lba 2048..4095"
 check "sata: test partition marker ok"
 check "sata: write to LBA 0 refused (outside BRIGHT-TEST)"
 check "sata: write test PASS at lba 2049"
+check "disk QEMU HARDDISK, 8192 sectors"
+check "  1 BRIGHT-TEST 2048..4095"
+check "install: this erases every partition on disk QEMU HARDDISK (8192 sectors). To confirm, type: install erase QEMU HARDDISK 8192"
+check "install: confirmation does not match, nothing was written"
+check "install: partitions written and verified"
+check "  1 BRIGHT-ESP 2048..4095"
+check "  2 BRIGHT-VOL 4096..8158"
+check "installer disk-write allow QEMU HARDDISK"
 check "$DONE_MARKER"
+
 
 if [ -f "$LOG" ] && grep -qF "KERNEL PANIC" "$LOG"; then
     echo "FAIL: kernel panic present in log"
@@ -227,7 +240,7 @@ if [ -f "$LOG" ] && grep -qF "KERNEL PANIC" "$LOG"; then
 fi
 
 if [ "$fail" -eq 0 ]; then
-    echo "RESULT: PASS (QEMU+OVMF boot, milestone 0.0.19, memory $QEMU_MEM)"
+    echo "RESULT: PASS (QEMU+OVMF boot, milestone 0.0.20, memory $QEMU_MEM)"
 else
     echo "RESULT: FAIL — see $LOG"
 fi

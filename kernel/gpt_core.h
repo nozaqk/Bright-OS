@@ -58,4 +58,21 @@ int gpt_entry_parse(const uint8_t *entry, uint32_t entry_size, struct gpt_part *
  */
 int gpt_write_allowed(const struct gpt_part *parts, size_t n, uint64_t first, uint64_t count);
 
+/* A partition to create: type GUID, first and last sector (inclusive), ASCII name. */
+struct gpt_spec {
+    uint8_t type[16];
+    uint64_t first;
+    uint64_t last;
+    const char *name;
+};
+
+/*
+ * Encodes a protective MBR (512 bytes), the primary header (LBA 1), the backup header (last
+ * sector), and the entry array (16384 bytes, written at LBA 2 and LBA sectors-33). Rejects
+ * empty or overlapping partitions and any partition outside the usable range. GUIDs are
+ * derived from the sector count and the entry index, not random (ADR 0020). Returns 0 or -1.
+ */
+int gpt_build(uint64_t sectors, const struct gpt_spec *specs, size_t n,
+              uint8_t *mbr, uint8_t *pri_hdr, uint8_t *bak_hdr, uint8_t *ents);
+
 #endif

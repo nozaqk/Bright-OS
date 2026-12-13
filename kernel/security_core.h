@@ -19,6 +19,7 @@
 #define SEC_OP_AI_CLOUD     (1u << 3)  /* cloud AI providers */
 #define SEC_OP_PKG_INSTALL  (1u << 4)  /* install or update packages */
 #define SEC_OP_PKG_UNSIGNED (1u << 5)  /* install packages without a signature */
+#define SEC_OP_DISK_WRITE   (1u << 6)  /* erase and write a disk, after typed confirmation (ADR 0020) */
 
 struct sec_subject {
     char name[16];
