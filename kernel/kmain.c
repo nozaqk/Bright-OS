@@ -40,6 +40,8 @@
 #include "apps.h"
 #include "security.h"
 #include "install.h"
+#include "ahci.h"
+#include "gpt.h"
 #include "user.h"
 #include "service.h"
 
@@ -201,6 +203,36 @@ static void run_tool(const char *name, const char *arg)
         }
         sched_yield();
     }
+}
+
+/* SATA (ADR 0019): find an AHCI controller with a disk, map its registers uncached, self-test. */
+static void sata_bringup(BrightPageTables *t)
+{
+    struct pci_dev sd[PCI_MAX_DEVICES];
+    size_t nsd = pci_scan(sd, PCI_MAX_DEVICES);
+    size_t k;
+
+    for (k = 0; k < nsd; k++) {
+        uint64_t abar;
+
+        if (sd[k].class_code != 0x01u || sd[k].subclass != 0x06u || sd[k].prog_if != 0x01u) continue;
+        abar = (uint64_t)(sd[k].bar[5] & 0xFFFFF000u);
+        if (abar == 0) continue;
+        map_or_die(t, abar, abar, 0x2000u,
+                   BRIGHT_PTE_WRITE | BRIGHT_PTE_NX | BRIGHT_PTE_PCD | BRIGHT_PTE_PWT);
+        if (ahci_init(&sd[k]) == 0) {
+            kputs("sata: disk ");
+            kputs(ahci_model());
+            kputs(", capacity ");
+            kput_dec(ahci_capacity());
+            kputs(" sectors\n");
+            if (disk_selftest() != 0) {
+                kpanic("sata: disk self-test failed");
+            }
+            return;
+        }
+    }
+    kputs("sata: no SATA disk found\n");
 }
 
 __attribute__((noreturn)) void kmain(const BrightBootInfo *info)
@@ -476,6 +508,9 @@ __attribute__((noreturn)) void kmain(const BrightBootInfo *info)
             kpanic("fs: self-test failed");
         }
     }
+
+    /* Real disks (ADR 0019): SATA through AHCI, the GPT, and a self-test inside BRIGHT-TEST. */
+    sata_bringup(&pt);
 
     /* Installer (ADR 0017): system record on the volume; first boot or normal boot. */
     if (install_boot(&sysrec) == SYS_ACT_RECOVERY) {

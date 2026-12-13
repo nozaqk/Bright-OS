@@ -28,6 +28,7 @@
 #include "kernel/install_core.h"
 #include "kernel/ps2_core.h"
 #include "kernel/shell_core.h"
+#include "kernel/gpt_core.h"
 #include "common/bootinfo.h"
 
 static int checks;
@@ -1277,6 +1278,113 @@ static void test_install_core(void)
     CHECK(strcmp(sys_action_name(SYS_ACT_TRIAL), "trial") == 0);
 }
 
+static void put32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);
+}
+
+static void put64(uint8_t *p, uint64_t v)
+{
+    put32(p, (uint32_t)v);
+    put32(p + 4, (uint32_t)(v >> 32));
+}
+
+/* Builds a valid primary header in sector (LBA 1) for a 128-entry table at LBA 2. */
+static void build_gpt_header(uint8_t *s, uint32_t entries_crc)
+{
+    memset(s, 0, GPT_SECTOR);
+    memcpy(s, "EFI PART", 8);
+    put32(s + 8, 0x00010000u);
+    put32(s + 12, 92u);
+    put64(s + 24, 1u);
+    put64(s + 32, 8191u);
+    put64(s + 40, 34u);
+    put64(s + 48, 8158u);
+    put64(s + 72, 2u);
+    put32(s + 80, 128u);
+    put32(s + 84, 128u);
+    put32(s + 88, entries_crc);
+    put32(s + 16, gpt_crc32(s, 92));
+}
+
+static void put_entry(uint8_t *e, uint64_t first, uint64_t last, const char *name)
+{
+    size_t i;
+
+    memset(e, 0, 128);
+    e[0] = 0x42;
+    put64(e + 32, first);
+    put64(e + 40, last);
+    for (i = 0; name[i] != '\0'; i++) {
+        e[56 + 2 * i] = (uint8_t)name[i];
+    }
+}
+
+static void test_gpt_core(void)
+{
+    static const uint8_t check[] = "123456789";
+    uint8_t sec[GPT_SECTOR];
+    uint8_t ents[128 * 128];
+    struct gpt_header h;
+    struct gpt_part parts[4];
+    size_t n = 0;
+
+    /* CRC-32 check value for "123456789" is 0xCBF43926. */
+    CHECK(gpt_crc32(check, 9) == 0xCBF43926u);
+    CHECK(gpt_crc32(check, 0) == 0);
+
+    /* Entries: one used partition named BRIGHT-TEST, the rest empty. */
+    memset(ents, 0, sizeof ents);
+    put_entry(ents, 2048, 4095, "BRIGHT-TEST");
+    put_entry(ents + 128, 4096, 4200, "other");
+    build_gpt_header(sec, gpt_crc32(ents, sizeof ents));
+    CHECK(gpt_header_parse(sec, &h) == 0);
+    CHECK(h.my_lba == 1 && h.alt_lba == 8191 && h.entries_lba == 2);
+    CHECK(h.entries_count == 128 && h.entry_size == 128);
+    CHECK(gpt_entries_verify(&h, ents, sizeof ents) == 0);
+    CHECK(gpt_entries_verify(&h, ents, sizeof ents - 1) == -1);
+    ents[300] ^= 1;
+    CHECK(gpt_entries_verify(&h, ents, sizeof ents) == -1);
+    ents[300] ^= 1;
+
+    /* Header damage: a flipped byte in the header fails the header CRC. */
+    sec[60] ^= 0x10;
+    CHECK(gpt_header_parse(sec, &h) == -1);
+    sec[60] ^= 0x10;
+    sec[0] = 'X';
+    CHECK(gpt_header_parse(sec, &h) == -1);
+    sec[0] = 'E';
+    /* A header whose geometry is out of range is refused even with a correct CRC. */
+    put32(sec + 80, 129u);
+    put32(sec + 16, 0);
+    put32(sec + 16, gpt_crc32(sec, 92));
+    CHECK(gpt_header_parse(sec, &h) == -1);
+
+    /* Entries parse: used entries carry their range and name; empty ones are skipped. */
+    build_gpt_header(sec, gpt_crc32(ents, sizeof ents));
+    CHECK(gpt_header_parse(sec, &h) == 0);
+    CHECK(gpt_entry_parse(ents, 128, &parts[0]) == 1);
+    CHECK(parts[0].first == 2048 && parts[0].last == 4095);
+    CHECK(strcmp(parts[0].name, "BRIGHT-TEST") == 0);
+    CHECK(gpt_entry_parse(ents + 256, 128, &parts[1]) == 0);
+    CHECK(gpt_entry_parse(ents + 128, 128, &parts[1]) == 1);
+    CHECK(strcmp(parts[1].name, "other") == 0);
+    n = 2;
+
+    /* Write gate: only ranges fully inside BRIGHT-TEST may be written. */
+    CHECK(gpt_write_allowed(parts, n, 2048, 1) == 1);
+    CHECK(gpt_write_allowed(parts, n, 2049, 10) == 1);
+    CHECK(gpt_write_allowed(parts, n, 4095, 1) == 1);
+    CHECK(gpt_write_allowed(parts, n, 4095, 2) == 0);
+    CHECK(gpt_write_allowed(parts, n, 0, 1) == 0);
+    CHECK(gpt_write_allowed(parts, n, 33, 1) == 0);
+    CHECK(gpt_write_allowed(parts, n, 2047, 2) == 0);
+    CHECK(gpt_write_allowed(parts, n, 4096, 1) == 0);
+    CHECK(gpt_write_allowed(parts, n, 2048, 0) == 0);
+    CHECK(gpt_write_allowed(parts, n, UINT64_MAX, 2) == 0);
+    CHECK(gpt_write_allowed(parts + 1, 1, 4096, 1) == 0);
+}
+
 static void test_ps2_and_shell_core(void)
 {
     struct ps2_state st;
@@ -1370,6 +1478,7 @@ int main(void)
     test_security_core();
     test_install_core();
     test_ps2_and_shell_core();
+    test_gpt_core();
 
     printf("unit: %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
