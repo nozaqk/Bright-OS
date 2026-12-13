@@ -1,4 +1,4 @@
-# Bright OS 0.0.17 build (UEFI boot, physical memory, page tables, interrupts, scheduling, processes, IPC, services, drivers, storage, packages, desktop).
+# Bright OS 0.0.18 build (UEFI boot, physical memory, page tables, interrupts, scheduling, processes, IPC, services, drivers, storage, packages, desktop).
 # Host build tools only. See docs/adr/0001-toolchain-for-milestone-0.0.1.md
 # and docs/adr/0002-physical-memory-management.md.
 #
@@ -90,6 +90,8 @@ KERNEL_OBJ_FILES := $(BUILD)/kernel/entry.o $(BUILD)/kernel/kmain.o $(BUILD)/ker
 		$(BUILD)/kernel/apps.o $(BUILD)/kernel/ai_core.o \
 		$(BUILD)/kernel/security_core.o $(BUILD)/kernel/security.o \
 		$(BUILD)/kernel/install_core.o $(BUILD)/kernel/install.o \
+		$(BUILD)/kernel/ps2_core.o $(BUILD)/kernel/ps2.o \
+		$(BUILD)/kernel/shell_core.o $(BUILD)/kernel/shell.o \
 		$(USER_BLOBS)
 
 $(BUILD)/kernel/exceptions_asm.o: kernel/exceptions.S
@@ -152,10 +154,10 @@ $(BUILD)/repo/catalog.txt.blob.o: $(BUILD)/repo/catalog.txt
 
 # --- Host unit tests (not part of the kernel image) --------------------------
 
-$(BUILD)/unit: tests/unit/test_main.c common/memmap.c kernel/pmm.c kernel/paging.c kernel/sched_core.c kernel/syscall_core.c kernel/ipc_core.c kernel/pci_core.c kernel/virtio_core.c kernel/fs_core.c kernel/net_core.c kernel/exec_core.c kernel/sha256.c kernel/bpk_core.c kernel/gfx_core.c kernel/apps_core.c kernel/ai_core.c kernel/security_core.c kernel/install_core.c common/memmap.h kernel/pmm.h kernel/paging.h kernel/sched_core.h kernel/syscall_core.h kernel/ipc_core.h kernel/pci_core.h kernel/virtio_core.h kernel/fs_core.h kernel/net_core.h kernel/exec_core.h kernel/sha256.h kernel/bpk_core.h kernel/gfx_core.h kernel/apps_core.h kernel/ai_core.h kernel/security_core.h kernel/install_core.h
+$(BUILD)/unit: tests/unit/test_main.c common/memmap.c kernel/pmm.c kernel/paging.c kernel/sched_core.c kernel/syscall_core.c kernel/ipc_core.c kernel/pci_core.c kernel/virtio_core.c kernel/fs_core.c kernel/net_core.c kernel/exec_core.c kernel/sha256.c kernel/bpk_core.c kernel/gfx_core.c kernel/apps_core.c kernel/ai_core.c kernel/security_core.c kernel/install_core.c kernel/ps2_core.c kernel/shell_core.c common/memmap.h kernel/pmm.h kernel/paging.h kernel/sched_core.h kernel/syscall_core.h kernel/ipc_core.h kernel/pci_core.h kernel/virtio_core.h kernel/fs_core.h kernel/net_core.h kernel/exec_core.h kernel/sha256.h kernel/bpk_core.h kernel/gfx_core.h kernel/apps_core.h kernel/ai_core.h kernel/security_core.h kernel/install_core.h kernel/ps2_core.h kernel/shell_core.h
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -O1 -g -I. -o $@ \
-		tests/unit/test_main.c common/memmap.c kernel/pmm.c kernel/paging.c kernel/sched_core.c kernel/syscall_core.c kernel/ipc_core.c kernel/pci_core.c kernel/virtio_core.c kernel/fs_core.c kernel/net_core.c kernel/exec_core.c kernel/sha256.c kernel/bpk_core.c kernel/gfx_core.c kernel/apps_core.c kernel/ai_core.c kernel/security_core.c kernel/install_core.c
+		tests/unit/test_main.c common/memmap.c kernel/pmm.c kernel/paging.c kernel/sched_core.c kernel/syscall_core.c kernel/ipc_core.c kernel/pci_core.c kernel/virtio_core.c kernel/fs_core.c kernel/net_core.c kernel/exec_core.c kernel/sha256.c kernel/bpk_core.c kernel/gfx_core.c kernel/apps_core.c kernel/ai_core.c kernel/security_core.c kernel/install_core.c kernel/ps2_core.c kernel/shell_core.c
 
 unit: $(BUILD)/unit
 	./$(BUILD)/unit
