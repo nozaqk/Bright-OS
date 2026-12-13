@@ -8,6 +8,7 @@
 #include "apps.h"
 #include "apps_core.h"
 #include "exec.h"
+#include "install_disk.h"
 #include "fs.h"
 #include "fs_core.h"
 #include "kprint.h"
@@ -227,6 +228,16 @@ static void cmd_run(const char *arg)
     }
 }
 
+static void cmd_install(const struct sec_policy *pol, const char *arg)
+{
+    if (!sec_allowed(pol, "installer", SEC_OP_DISK_WRITE)) {
+        (void)sec_audit_record("installer", "disk-write", "deny-permission", "disk");
+        kputs("install: denied (disk-write)\n");
+        return;
+    }
+    (void)installdisk_run(arg);
+}
+
 static enum shell_result dispatch(const struct sec_policy *pol, struct app_settings *s,
                                   const BrightPmm *pmm, const char *input)
 {
@@ -239,7 +250,7 @@ static enum shell_result dispatch(const struct sec_policy *pol, struct app_setti
     if (streq(cmd, "exit")) {
         return SHELL_EXIT;
     } else if (streq(cmd, "help")) {
-        kputs("commands: help echo ls cat get set mem uptime ask audit run exit\n");
+        kputs("commands: help echo ls cat get set mem uptime ask audit run disks install exit\n");
     } else if (streq(cmd, "echo")) {
         kputs(arg);
         kputs("\n");
@@ -263,6 +274,10 @@ static enum shell_result dispatch(const struct sec_policy *pol, struct app_setti
         cmd_audit();
     } else if (streq(cmd, "run")) {
         cmd_run(arg);
+    } else if (streq(cmd, "disks")) {
+        (void)installdisk_list();
+    } else if (streq(cmd, "install")) {
+        cmd_install(pol, arg);
     } else {
         kputs("unknown command: ");
         kputs(cmd);

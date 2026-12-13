@@ -19,7 +19,7 @@ void security_default_policy(struct sec_policy *p)
     (void)sec_policy_add(p, "files", SEC_OP_FS_READ);
     (void)sec_policy_add(p, "settings", SEC_OP_FS_READ | SEC_OP_FS_WRITE);
     (void)sec_policy_add(p, "monitor", 0);
-    (void)sec_policy_add(p, "installer", SEC_OP_PKG_INSTALL | SEC_OP_PKG_UNSIGNED);
+    (void)sec_policy_add(p, "installer", SEC_OP_PKG_INSTALL | SEC_OP_PKG_UNSIGNED | SEC_OP_DISK_WRITE);
     (void)sec_policy_add(p, "shell", SEC_OP_FS_READ | SEC_OP_FS_WRITE | SEC_OP_AI_QUERY);
 }
 
