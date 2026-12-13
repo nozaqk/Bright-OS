@@ -26,6 +26,8 @@
 #include "kernel/ai_core.h"
 #include "kernel/security_core.h"
 #include "kernel/install_core.h"
+#include "kernel/ps2_core.h"
+#include "kernel/shell_core.h"
 #include "common/bootinfo.h"
 
 static int checks;
@@ -1275,6 +1277,66 @@ static void test_install_core(void)
     CHECK(strcmp(sys_action_name(SYS_ACT_TRIAL), "trial") == 0);
 }
 
+static void test_ps2_and_shell_core(void)
+{
+    struct ps2_state st;
+    char c = 0;
+    struct shell_line l;
+    int done = 0;
+
+    ps2_state_init(&st);
+    /* Letters, digits and symbols, unshifted. */
+    CHECK(ps2_translate(&st, 0x1E, &c) == 1 && c == 'a');
+    CHECK(ps2_translate(&st, 0x02, &c) == 1 && c == '1');
+    CHECK(ps2_translate(&st, 0x39, &c) == 1 && c == ' ');
+    CHECK(ps2_translate(&st, 0x1C, &c) == 1 && c == '\n');
+    CHECK(ps2_translate(&st, 0x0E, &c) == 1 && c == '\b');
+    /* Releases produce nothing. */
+    CHECK(ps2_translate(&st, 0x1E | 0x80, &c) == 0);
+    /* Shift: held changes the character, released restores it. */
+    CHECK(ps2_translate(&st, 0x2A, &c) == 0 && st.shift == 1);
+    CHECK(ps2_translate(&st, 0x1E, &c) == 1 && c == 'A');
+    CHECK(ps2_translate(&st, 0x02, &c) == 1 && c == '!');
+    CHECK(ps2_translate(&st, 0x35, &c) == 1 && c == '?');
+    CHECK(ps2_translate(&st, 0x2A | 0x80, &c) == 0 && st.shift == 0);
+    CHECK(ps2_translate(&st, 0x36, &c) == 0 && st.shift == 1);
+    CHECK(ps2_translate(&st, 0x36 | 0x80, &c) == 0 && st.shift == 0);
+    /* Caps lock toggles letters only. */
+    CHECK(ps2_translate(&st, 0x3A, &c) == 0 && st.caps == 1);
+    CHECK(ps2_translate(&st, 0x10, &c) == 1 && c == 'Q');
+    CHECK(ps2_translate(&st, 0x02, &c) == 1 && c == '1');
+    CHECK(ps2_translate(&st, 0x2A, &c) == 0);
+    CHECK(ps2_translate(&st, 0x10, &c) == 1 && c == 'q');
+    CHECK(ps2_translate(&st, 0x2A | 0x80, &c) == 0);
+    CHECK(ps2_translate(&st, 0x3A, &c) == 0 && st.caps == 0);
+    /* Extended prefix swallows the next byte; unknown codes produce nothing. */
+    CHECK(ps2_translate(&st, 0xE0, &c) == 0 && st.prefix == 1);
+    CHECK(ps2_translate(&st, 0x48, &c) == 0 && st.prefix == 0);
+    CHECK(ps2_translate(&st, 0x7F, &c) == 0);
+    CHECK(ps2_translate(&st, 0x01, &c) == 0);
+
+    /* Line editor: append, delete, end, limits, control input. */
+    shell_line_init(&l);
+    CHECK(shell_line_key(&l, 'h', &done) == 1 && done == 0);
+    CHECK(shell_line_key(&l, 'i', &done) == 1);
+    CHECK(strcmp(l.buf, "hi") == 0 && l.n == 2);
+    CHECK(shell_line_key(&l, '\b', &done) == 1 && strcmp(l.buf, "h") == 0);
+    CHECK(shell_line_key(&l, '\b', &done) == 1 && l.n == 0);
+    CHECK(shell_line_key(&l, '\b', &done) == 0 && l.n == 0);
+    CHECK(shell_line_key(&l, '\t', &done) == 0 && l.n == 0);
+    CHECK(shell_line_key(&l, 'x', &done) == 1);
+    CHECK(shell_line_key(&l, '\n', &done) == 0 && done == 1);
+    CHECK(strcmp(l.buf, "x") == 0);
+    shell_line_init(&l);
+    {
+        size_t k;
+        for (k = 0; k < SHELL_LINE_MAX; k++) {
+            CHECK(shell_line_key(&l, 'z', &done) == 1);
+        }
+        CHECK(shell_line_key(&l, 'z', &done) == 0 && l.n == SHELL_LINE_MAX);
+    }
+}
+
 int main(void)
 {
     test_empty_map();
@@ -1307,6 +1369,7 @@ int main(void)
     test_ai_core();
     test_security_core();
     test_install_core();
+    test_ps2_and_shell_core();
 
     printf("unit: %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

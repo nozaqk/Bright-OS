@@ -36,6 +36,7 @@
 #include "pkg.h"
 #include "gfx.h"
 #include "desktop.h"
+#include "shell.h"
 #include "apps.h"
 #include "security.h"
 #include "install.h"
@@ -656,6 +657,9 @@ __attribute__((noreturn)) void kmain(const BrightBootInfo *info)
             kpanic("desktop: session check failed");
         }
     }
+
+    /* Shell (ADR 0018): interactive over the PS/2 keyboard until the user types exit. */
+    shell_run(&policy, &pmm);
 
     /* Final test: a write to a thread's guard page must fault, and the handler halts. */
     sched_fault_guard(thread_a);
