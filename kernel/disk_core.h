@@ -17,8 +17,11 @@
 #define DISK_ESP_LAST 4095u
 #define DISK_VOL_FIRST 4096u
 
-/* Writes "erase MODEL SECTORS" into out (NUL-terminated). Returns the length, or 0 if it does not fit. */
-size_t disk_install_phrase(const char *model, uint64_t sectors, char *out, size_t cap);
+/*
+ * Writes "erase disk N MODEL SECTORS" into out (NUL-terminated), naming the disk number, model
+ * and size, so the phrase identifies one disk. Returns the length, or 0 if it does not fit.
+ */
+size_t disk_install_phrase(unsigned dk, const char *model, uint64_t sectors, char *out, size_t cap);
 
 /*
  * 1 if input equals phrase, ignoring case and leading or trailing spaces; else 0. Inner spacing

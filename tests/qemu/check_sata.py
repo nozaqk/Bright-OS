@@ -3,7 +3,8 @@
 
 Parses the image's GUID Partition Table independently of the kernel: the primary header and
 entries must verify, the partitions must be BRIGHT-ESP at 2048 and BRIGHT-VOL at 4096, the
-test partition must be gone, and the volume marker must be on disk. Usage: check_sata.py IMAGE
+test partition must be gone, and the volume marker must be on disk. Usage: check_sata.py IMAGE DATA_IMAGE
+The second image is the disk the installer must not touch: it must still be all zeros.
 Exits 1 if any check fails.
 """
 
@@ -19,11 +20,13 @@ def read_sector(img, lba):
 
 
 def main():
-    if len(sys.argv) != 2:
-        print("usage: check_sata.py IMAGE", file=sys.stderr)
+    if len(sys.argv) != 3:
+        print("usage: check_sata.py IMAGE DATA_IMAGE", file=sys.stderr)
         return 2
     with open(sys.argv[1], "rb") as f:
         img = f.read()
+    with open(sys.argv[2], "rb") as f:
+        other = f.read()
     ok = True
 
     def check(cond, label):
@@ -59,6 +62,7 @@ def main():
     check(read_sector(img, 4096)[0:15] == b"BRIGHT-INSTALL\n"[:15], "host: volume marker at lba 4096")
     check(all(n[0] != "BRIGHT-TEST" for n in names), "host: test partition removed")
     check(img[510:512] == b"\x55\xaa", "host: protective MBR signature")
+    check(other == bytes(len(other)), "host: second disk untouched (all zeros)")
     return 0 if ok else 1
 
 

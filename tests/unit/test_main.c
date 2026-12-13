@@ -1398,20 +1398,21 @@ static void test_disk_install_core(void)
     size_t len;
 
     /* The phrase names the model and the sector count. */
-    len = disk_install_phrase("QEMU HARDDISK", sectors, phrase, sizeof phrase);
-    CHECK(len == strlen("erase QEMU HARDDISK 8192"));
-    CHECK(strcmp(phrase, "erase QEMU HARDDISK 8192") == 0);
-    CHECK(disk_install_phrase("X", 0, phrase, sizeof phrase) > 0 && strcmp(phrase, "erase X 0") == 0);
-    CHECK(disk_install_phrase("QEMU HARDDISK", sectors, phrase, 10) == 0);
+    len = disk_install_phrase(0, "QEMU HARDDISK", sectors, phrase, sizeof phrase);
+    CHECK(len == strlen("erase disk 0 QEMU HARDDISK 8192"));
+    CHECK(strcmp(phrase, "erase disk 0 QEMU HARDDISK 8192") == 0);
+    CHECK(disk_install_phrase(3, "X", 0, phrase, sizeof phrase) > 0 && strcmp(phrase, "erase disk 3 X 0") == 0);
+    CHECK(disk_install_phrase(0, "QEMU HARDDISK", sectors, phrase, 10) == 0);
 
     /* Confirmation: exact phrase, ignoring case and outer spaces; anything else refused. */
-    CHECK(disk_confirm_matches("erase QEMU HARDDISK 8192", "erase QEMU HARDDISK 8192") == 1);
-    CHECK(disk_confirm_matches("  ERASE qemu harddisk 8192 ", "erase QEMU HARDDISK 8192") == 1);
-    CHECK(disk_confirm_matches("erase QEMU HARDDISK 8191", "erase QEMU HARDDISK 8192") == 0);
-    CHECK(disk_confirm_matches("erase QEMU  HARDDISK 8192", "erase QEMU HARDDISK 8192") == 0);
-    CHECK(disk_confirm_matches("", "erase QEMU HARDDISK 8192") == 0);
-    CHECK(disk_confirm_matches("erase", "erase QEMU HARDDISK 8192") == 0);
-    CHECK(disk_confirm_matches("erase QEMU HARDDISK 8192 now", "erase QEMU HARDDISK 8192") == 0);
+    CHECK(disk_confirm_matches("erase disk 0 QEMU HARDDISK 8192", "erase disk 0 QEMU HARDDISK 8192") == 1);
+    CHECK(disk_confirm_matches("  ERASE disk 0 qemu harddisk 8192 ", "erase disk 0 QEMU HARDDISK 8192") == 1);
+    CHECK(disk_confirm_matches("erase disk 1 QEMU HARDDISK 8192", "erase disk 0 QEMU HARDDISK 8192") == 0);
+    CHECK(disk_confirm_matches("erase disk 0 QEMU HARDDISK 8191", "erase disk 0 QEMU HARDDISK 8192") == 0);
+    CHECK(disk_confirm_matches("erase disk 0 QEMU  HARDDISK 8192", "erase disk 0 QEMU HARDDISK 8192") == 0);
+    CHECK(disk_confirm_matches("", "erase disk 0 QEMU HARDDISK 8192") == 0);
+    CHECK(disk_confirm_matches("erase", "erase disk 0 QEMU HARDDISK 8192") == 0);
+    CHECK(disk_confirm_matches("erase disk 0 QEMU HARDDISK 8192 now", "erase disk 0 QEMU HARDDISK 8192") == 0);
 
     /* Plan: ESP at 2048..4095, volume from 4096 to the last usable sector. */
     CHECK(disk_plan(8191, specs) == -1);
