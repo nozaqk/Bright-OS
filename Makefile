@@ -1,4 +1,4 @@
-# Bright OS 0.0.20 build (UEFI boot, physical memory, page tables, interrupts, scheduling, processes, IPC, services, drivers, storage, packages, desktop).
+# Bright OS 0.0.21 build (UEFI boot, physical memory, page tables, interrupts, scheduling, processes, IPC, services, drivers, storage, packages, desktop).
 # Host build tools only. See docs/adr/0001-toolchain-for-milestone-0.0.1.md
 # and docs/adr/0002-physical-memory-management.md.
 #

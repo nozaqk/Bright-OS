@@ -205,34 +205,71 @@ static void run_tool(const char *name, const char *arg)
     }
 }
 
-/* SATA (ADR 0019): find an AHCI controller with a disk, map its registers uncached, self-test. */
+/* SATA (ADR 0019, ADR 0021): map every AHCI controller, bind its disks, self-test each disk. */
 static void sata_bringup(BrightPageTables *t)
 {
     struct pci_dev sd[PCI_MAX_DEVICES];
+    uint64_t mapped[2 * PCI_MAX_DEVICES];   /* pages already mapped for controller registers */
+    size_t nm = 0;
     size_t nsd = pci_scan(sd, PCI_MAX_DEVICES);
     size_t k;
+    size_t m;
+    int dk;
+    int count;
 
     for (k = 0; k < nsd; k++) {
         uint64_t abar;
+        uint64_t page;
+        int ok = 1;
 
         if (sd[k].class_code != 0x01u || sd[k].subclass != 0x06u || sd[k].prog_if != 0x01u) continue;
         abar = (uint64_t)(sd[k].bar[5] & 0xFFFFF000u);
         if (abar == 0) continue;
-        map_or_die(t, abar, abar, 0x2000u,
-                   BRIGHT_PTE_WRITE | BRIGHT_PTE_NX | BRIGHT_PTE_PCD | BRIGHT_PTE_PWT);
-        if (ahci_init(&sd[k]) == 0) {
-            kputs("sata: disk ");
-            kputs(ahci_model());
-            kputs(", capacity ");
-            kput_dec(ahci_capacity());
-            kputs(" sectors\n");
-            if (disk_selftest() != 0) {
-                kpanic("sata: disk self-test failed");
+        kputs("sata: controller at dev ");
+        kput_dec(sd[k].dev);
+        kputs(" registers ");
+        kput_hex(abar);
+        kputs("\n");
+        /* Map the register pages one by one; a page shared with an earlier controller is reused. */
+        for (page = abar; page < abar + 0x2000u && ok; page += 0x1000u) {
+            int known = 0;
+
+            for (m = 0; m < nm; m++) {
+                if (mapped[m] == page) known = 1;
             }
-            return;
+            if (known) continue;
+            if (bright_paging_map(t, page, page, 0x1000u,
+                                  BRIGHT_PTE_WRITE | BRIGHT_PTE_NX | BRIGHT_PTE_PCD | BRIGHT_PTE_PWT) !=
+                BRIGHT_PAGING_OK) {
+                ok = 0;
+            } else {
+                mapped[nm++] = page;
+            }
+        }
+        if (!ok) {
+            kputs("sata: cannot map controller registers, controller skipped\n");
+            continue;
+        }
+        (void)ahci_init(&sd[k]);
+    }
+
+    count = ahci_disk_count();
+    if (count == 0) {
+        kputs("sata: no SATA disk found\n");
+        return;
+    }
+    for (dk = 0; dk < count; dk++) {
+        kputs("sata: disk ");
+        kput_dec((uint64_t)dk);
+        kputs(" ");
+        kputs(ahci_model(dk));
+        kputs(", capacity ");
+        kput_dec(ahci_capacity(dk));
+        kputs(" sectors\n");
+        if (disk_selftest(dk) == -1) {
+            kpanic("sata: disk self-test failed");
         }
     }
-    kputs("sata: no SATA disk found\n");
 }
 
 __attribute__((noreturn)) void kmain(const BrightBootInfo *info)

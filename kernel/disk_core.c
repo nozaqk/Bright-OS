@@ -24,29 +24,39 @@ static size_t put_str(char *out, size_t cap, size_t at, const char *s)
     return at;
 }
 
-size_t disk_install_phrase(const char *model, uint64_t sectors, char *out, size_t cap)
+static size_t put_dec(char *out, size_t cap, size_t at, uint64_t v)
 {
     char digits[21];
     size_t nd = 0;
-    size_t at;
-    uint64_t v = sectors;
 
-    if (cap == 0) return 0;
     do {
         digits[nd++] = (char)('0' + (v % 10u));
         v /= 10u;
     } while (v != 0 && nd < sizeof digits);
-
-    at = put_str(out, cap, 0, "erase ");
-    if (at == 0) return 0;
-    at = put_str(out, cap, at, model);
-    if (at == 0) return 0;
-    if (at + 2 > cap) return 0;
-    out[at++] = ' ';
     while (nd > 0) {
         if (at + 1 >= cap) return 0;
         out[at++] = digits[--nd];
     }
+    return at;
+}
+
+size_t disk_install_phrase(unsigned dk, const char *model, uint64_t sectors, char *out, size_t cap)
+{
+    size_t at;
+
+    if (cap == 0) return 0;
+    at = put_str(out, cap, 0, "erase disk ");
+    if (at == 0) return 0;
+    at = put_dec(out, cap, at, dk);
+    if (at == 0) return 0;
+    at = put_str(out, cap, at, " ");
+    if (at == 0) return 0;
+    at = put_str(out, cap, at, model);
+    if (at == 0) return 0;
+    at = put_str(out, cap, at, " ");
+    if (at == 0) return 0;
+    at = put_dec(out, cap, at, sectors);
+    if (at == 0) return 0;
     out[at] = '\0';
     return at;
 }
