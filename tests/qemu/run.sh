@@ -1,5 +1,5 @@
 #!/bin/sh
-# Bright OS 0.0.18 QEMU boot test.
+# Bright OS 0.0.19 QEMU boot test.
 #
 # Builds the image, places BOOTX64.EFI and KERNEL.BIN on a FAT ESP, boots it under
 # OVMF in QEMU, waits for the kernel's milestone marker on the serial port, then
@@ -17,7 +17,7 @@ TIMEOUT="${QEMU_TIMEOUT:-120}"
 QEMU_MEM="${QEMU_MEM:-256M}"
 ESP="$BUILD/esp.img"
 LOG="$BUILD/qemu-serial.log"
-DONE_MARKER="controlled halt: milestone 0.0.18 complete"
+DONE_MARKER="controlled halt: milestone 0.0.19 complete"
 DISK="$BUILD/disk.img"
 
 for tool in qemu-system-x86_64 mformat mmd mcopy dd make grep python3; do
@@ -42,6 +42,9 @@ mcopy -i "$ESP" "$BUILD/KERNEL.BIN" ::/BRIGHT/KERNEL.BIN
 cp "$OVMF_VARS_SRC" "$BUILD/OVMF_VARS.fd"
 # 4 MiB raw disk (8192 sectors) for virtio-blk; created zeroed, so the first boot formats it.
 dd if=/dev/zero of="$DISK" bs=512 count=8192 status=none
+# 4 MiB SATA disk with a GPT and a BRIGHT-TEST partition (ADR 0019), created fresh each run.
+SATA="$BUILD/sata.img"
+python3 -I "$ROOT/tests/qemu/make_sata.py" "$SATA"
 
 rm -f "$BUILD/qemu-monitor.sock"
 qemu-system-x86_64 \
@@ -49,6 +52,9 @@ qemu-system-x86_64 \
     -device virtio-rng-pci \
     -drive file="$DISK",if=none,id=disk0,format=raw \
     -device virtio-blk-pci,drive=disk0,vectors=0,disable-modern=on \
+    -drive file="$SATA",if=none,id=sata0,format=raw \
+    -device ahci,id=ahci0 \
+    -device ide-hd,drive=sata0,bus=ahci0.0 \
     -netdev user,id=net0 \
     -device virtio-net-pci,netdev=net0,vectors=0,disable-modern=on \
     -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
@@ -99,10 +105,10 @@ for f in "$BUILD/BOOTX64.EFI" "$BUILD/KERNEL.BIN"; do
 done
 
 echo "--- boot log ($LOG, QEMU memory $QEMU_MEM)"
-check "Bright Boot 0.0.18: starting"
+check "Bright Boot 0.0.19: starting"
 check "Bright Boot: kernel loaded at 0x200000"
-check "Bright OS 0.0.18 kernel"
-check "boot info: OK (layout 3, loader 0.0.18)"
+check "Bright OS 0.0.19 kernel"
+check "boot info: OK (layout 3, loader 0.0.19)"
 check "kernel image: loaded at 0x0000000000200000"
 check_re "cpu vendor: [A-Za-z]{12}"
 check_re "cpu brand: [^ ].*"
@@ -188,14 +194,14 @@ check "security: install denied (deny-permission): hello"
 check "audit: reader install deny-permission hello"
 check "audit: installer install allow hello"
 check "audit: installer remove allow hello"
-check "installer: fresh volume, installed 0.0.18"
+check "installer: fresh volume, installed 0.0.19"
 check "first boot: setup complete"
-check "update: staged 0.0.19 (payload hello.bpk matches its catalogue digest, simulated release)"
-check "update: trial boot 0.0.19"
+check "update: staged 0.0.20 (payload hello.bpk matches its catalogue digest, simulated release)"
+check "update: trial boot 0.0.20"
 check "update: attempt 1 of 3"
 check "update: attempt 3 of 3"
-check "recovery: staged 0.0.19 failed its trial boots, rolled back to 0.0.18"
-check "update: rollback restored 0.0.18 PASS"
+check "recovery: staged 0.0.20 failed its trial boots, rolled back to 0.0.19"
+check "update: rollback restored 0.0.19 PASS"
 check "shell: ready"
 check "shell> echo shell-ok"
 check_re "^shell-ok.?$"
@@ -208,6 +214,11 @@ check "ai: test provider: no model loaded"
 check "shell ai-query allow local-test"
 check_re "^tool-ok.?$"
 check "shell: exit"
+check "sata: disk QEMU HARDDISK, capacity 8192 sectors"
+check "gpt: partition BRIGHT-TEST lba 2048..4095"
+check "sata: test partition marker ok"
+check "sata: write to LBA 0 refused (outside BRIGHT-TEST)"
+check "sata: write test PASS at lba 2049"
 check "$DONE_MARKER"
 
 if [ -f "$LOG" ] && grep -qF "KERNEL PANIC" "$LOG"; then
@@ -216,7 +227,7 @@ if [ -f "$LOG" ] && grep -qF "KERNEL PANIC" "$LOG"; then
 fi
 
 if [ "$fail" -eq 0 ]; then
-    echo "RESULT: PASS (QEMU+OVMF boot, milestone 0.0.18, memory $QEMU_MEM)"
+    echo "RESULT: PASS (QEMU+OVMF boot, milestone 0.0.19, memory $QEMU_MEM)"
 else
     echo "RESULT: FAIL — see $LOG"
 fi
