@@ -40,7 +40,9 @@
 #include "apps.h"
 #include "security.h"
 #include "install.h"
+#include "install_disk.h"
 #include "ahci.h"
+#include "../common/devpath_core.h"
 #include "gpt.h"
 #include "user.h"
 #include "service.h"
@@ -48,7 +50,7 @@
 _Static_assert(__builtin_offsetof(BrightBootInfo, stack_top) == BRIGHT_KERNEL_STACK_OFFSET,
                "BrightBootInfo.stack_top offset must match entry.S");
 _Static_assert(sizeof(BrightMemRange) == 24, "BrightMemRange layout is part of boot-info v2");
-_Static_assert(sizeof(BrightBootInfo) == 128, "BrightBootInfo layout 3 is 128 bytes");
+_Static_assert(sizeof(BrightBootInfo) == 144, "BrightBootInfo layout 4 is 144 bytes");
 
 #define MIB (1024ULL * 1024ULL)
 #define PAGE 4096ULL
@@ -544,6 +546,24 @@ __attribute__((noreturn)) void kmain(const BrightBootInfo *info)
         if (bfs_selftest() != 0) {
             kpanic("fs: self-test failed");
         }
+    }
+
+    /* Boot device (ADR 0022): the loader's description of the medium the kernel came from. */
+    installdisk_set_boot(info->boot_device_kind, info->boot_pci_dev, info->boot_pci_fn,
+                         info->boot_sata_port);
+    kputs("boot device: ");
+    if (info->boot_device_kind == BRIGHT_BOOTDEV_SATA) {
+        kputs("sata, pci ");
+        kput_dec(info->boot_pci_dev);
+        kputs(".");
+        kput_dec(info->boot_pci_fn);
+        kputs(" port ");
+        kput_dec(info->boot_sata_port);
+        kputs("\n");
+    } else if (info->boot_device_kind == BRIGHT_BOOTDEV_OTHER) {
+        kputs("not sata\n");
+    } else {
+        kputs("unknown\n");
     }
 
     /* Real disks (ADR 0019): SATA through AHCI, the GPT, and a self-test inside BRIGHT-TEST. */

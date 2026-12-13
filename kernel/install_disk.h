@@ -1,10 +1,18 @@
 #ifndef BRIGHT_INSTALL_DISK_H
 #define BRIGHT_INSTALL_DISK_H
 
+#include <stdint.h>
+
 /*
  * Disk installer (ADR 0020, ADR 0021): lists the SATA disks and their partitions, and erases a
  * chosen disk and writes a Bright partition layout only after the user types that disk's phrase.
  */
+
+/*
+ * Records the boot device from the loader's boot information (layout 4). kind is one of
+ * BRIGHT_BOOTDEV_* (common/devpath_core.h). Call once, before the shell runs.
+ */
+void installdisk_set_boot(uint32_t kind, uint32_t pci_dev, uint32_t pci_fn, uint32_t port);
 
 /* Prints every SATA disk and its partition table. Returns 0, or -1 if there is no disk. */
 int installdisk_list(void);

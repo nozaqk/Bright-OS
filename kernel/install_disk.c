@@ -12,6 +12,7 @@
 #include "kprint.h"
 #include "pmm.h"
 #include "security.h"
+#include "../common/devpath_core.h"
 
 #define SECTOR_BYTES   512u
 #define LAYOUT_PAGES   6u           /* table sectors, entry array, marker sector */
@@ -27,6 +28,43 @@ static int name_is(const char *a, const char *b)
         b++;
     }
     return *a == *b;
+}
+
+/*
+ * The boot device, as the loader described it (ADR 0022). The kind starts as UNKNOWN, so nothing
+ * is erasable until installdisk_set_boot has run.
+ */
+static struct {
+    uint64_t magic;
+    uint32_t kind;
+    uint32_t pci_dev;
+    uint32_t pci_fn;
+    uint32_t port;
+} g_boot = { .magic = 0x4242544445560001ULL, .kind = BRIGHT_BOOTDEV_UNKNOWN };
+
+#define BOOT_NO      0
+#define BOOT_YES     1
+#define BOOT_UNKNOWN 2
+
+void installdisk_set_boot(uint32_t kind, uint32_t pci_dev, uint32_t pci_fn, uint32_t port)
+{
+    g_boot.kind = kind;
+    g_boot.pci_dev = pci_dev;
+    g_boot.pci_fn = pci_fn;
+    g_boot.port = port;
+}
+
+/* Whether disk dk is the boot disk: BOOT_YES, BOOT_NO, or BOOT_UNKNOWN if the boot device is unknown. */
+static int boot_state(int dk)
+{
+    uint32_t dev = 0;
+    uint32_t fn = 0;
+    uint32_t port = 0;
+
+    if (g_boot.kind == BRIGHT_BOOTDEV_UNKNOWN) return BOOT_UNKNOWN;
+    if (g_boot.kind != BRIGHT_BOOTDEV_SATA) return BOOT_NO;
+    if (ahci_location(dk, &dev, &fn, &port) != 0) return BOOT_NO;
+    return (dev == g_boot.pci_dev && fn == g_boot.pci_fn && port == g_boot.port) ? BOOT_YES : BOOT_NO;
 }
 
 /*
@@ -85,12 +123,17 @@ int installdisk_list(void)
         kputs(ahci_model(dk));
         kputs(", ");
         kput_dec(ahci_capacity(dk));
-        kputs(" sectors\n");
+        kputs(" sectors");
+        if (boot_state(dk) == BOOT_YES) kputs(", boot disk");
+        kputs("\n");
         if (holds_fat(dk)) {
             kputs("  holds a FAT volume: not erasable by this installer\n");
         } else {
             print_partitions(dk);
         }
+    }
+    if (boot_state(0) == BOOT_UNKNOWN) {
+        kputs("install: the boot device could not be identified, so no disk can be erased\n");
     }
     return 0;
 }
@@ -225,6 +268,22 @@ int installdisk_run(const char *arg)
             kputs("\n");
             return 1;
         }
+        if (boot_state(dk) == BOOT_UNKNOWN) {
+            kputs("install: the boot device could not be identified, so no disk can be erased\n");
+            return 1;
+        }
+        if (boot_state(dk) == BOOT_YES) {
+            kputs("install: disk ");
+            kput_dec((uint64_t)dk);
+            kputs(" is the boot disk and cannot be erased\n");
+            return 1;
+        }
+        if (holds_fat(dk)) {
+            kputs("install: disk ");
+            kput_dec((uint64_t)dk);
+            kputs(" holds a FAT volume and cannot be erased by this installer\n");
+            return 1;
+        }
         kputs("install: disk ");
         kput_dec((uint64_t)dk);
         kputs(" ");
@@ -232,12 +291,6 @@ int installdisk_run(const char *arg)
         kputs(", ");
         kput_dec(ahci_capacity(dk));
         kputs(" sectors. Erasing it removes:\n");
-        if (holds_fat(dk)) {
-            kputs("install: disk ");
-            kput_dec((uint64_t)dk);
-            kputs(" holds a FAT volume and cannot be erased by this installer\n");
-            return 1;
-        }
         print_partitions(dk);
         if (disk_install_phrase((unsigned)dk, ahci_model(dk), ahci_capacity(dk), phrase, sizeof phrase) == 0) {
             kputs("install: disk description too long\n");
@@ -253,6 +306,16 @@ int installdisk_run(const char *arg)
             continue;
         }
         if (disk_confirm_matches(arg, phrase)) {
+            if (boot_state(dk) == BOOT_UNKNOWN) {
+                kputs("install: the boot device could not be identified, so no disk can be erased\n");
+                return 1;
+            }
+            if (boot_state(dk) == BOOT_YES) {
+                kputs("install: disk ");
+                kput_dec((uint64_t)dk);
+                kputs(" is the boot disk and cannot be erased\n");
+                return 1;
+            }
             if (holds_fat(dk)) {
                 kputs("install: disk ");
                 kput_dec((uint64_t)dk);

@@ -25,6 +25,12 @@ int ahci_disk_count(void);
 /* Capacity in sectors of disk dk, or 0 if dk is not bound. */
 uint64_t ahci_capacity(int dk);
 
+/*
+ * Where disk dk is attached: the PCI device and function of its controller, and its SATA port.
+ * Returns 0, or -1 if dk is not bound.
+ */
+int ahci_location(int dk, uint32_t *pci_dev, uint32_t *pci_fn, uint32_t *port);
+
 /* Model string of disk dk from IDENTIFY DEVICE (NUL-terminated, trailing spaces removed). */
 const char *ahci_model(int dk);
 

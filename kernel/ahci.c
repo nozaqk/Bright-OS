@@ -56,6 +56,8 @@
 struct ahci_disk {
     int bound;
     uint64_t abar;      /* register block of the controller this port belongs to */
+    uint32_t pci_dev;   /* where that controller sits on bus 0 */
+    uint32_t pci_fn;
     uint32_t port;
     uint64_t sectors;
     uint64_t cl_pa;
@@ -227,7 +229,7 @@ static int identify(struct ahci_disk *k)
 }
 
 /* Brings up one implemented port as a disk. Returns 0 if a disk answered. */
-static int bind_port(uint64_t abar, uint32_t port)
+static int bind_port(uint64_t abar, uint32_t port, uint32_t pci_dev, uint32_t pci_fn)
 {
     struct ahci_disk *k;
     uint32_t ssts;
@@ -240,6 +242,8 @@ static int bind_port(uint64_t abar, uint32_t port)
     k = &g_ahci.d[slot];
     k->abar = abar;
     k->port = port;
+    k->pci_dev = pci_dev;
+    k->pci_fn = pci_fn;
     ssts = rd(k, port_reg(k, PX_SSTS));
     if ((ssts & 0xFu) != SSTS_DET_PRESENT || ((ssts >> 8) & 0xFu) != SSTS_IPM_ACTIVE) return -1;
     sig = rd(k, port_reg(k, PX_SIG));
@@ -259,7 +263,7 @@ int ahci_init(const struct pci_dev *dev)
     uint32_t pi;
     uint32_t p;
     uint64_t abar;
-    struct ahci_disk probe = { 0, 0, 0, 0, 0, 0, 0, { 0 } };
+    struct ahci_disk probe = { 0 };
     int added = 0;
 
     if (dev == NULL) return -1;
@@ -275,9 +279,18 @@ int ahci_init(const struct pci_dev *dev)
     for (p = 0; p < 32; p++) {
         if ((pi & (1u << p)) == 0) continue;
         if (g_ahci.count >= AHCI_MAX_DISKS) break;
-        if (bind_port(abar, p) == 0) added++;
+        if (bind_port(abar, p, dev->dev, dev->fn) == 0) added++;
     }
     return added;
+}
+
+int ahci_location(int dk, uint32_t *pci_dev, uint32_t *pci_fn, uint32_t *port)
+{
+    if (!valid(dk)) return -1;
+    *pci_dev = g_ahci.d[dk].pci_dev;
+    *pci_fn = g_ahci.d[dk].pci_fn;
+    *port = g_ahci.d[dk].port;
+    return 0;
 }
 
 int ahci_disk_count(void)
