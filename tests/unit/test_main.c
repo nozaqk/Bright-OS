@@ -30,6 +30,7 @@
 #include "kernel/shell_core.h"
 #include "kernel/gpt_core.h"
 #include "kernel/disk_core.h"
+#include "common/devpath_core.h"
 #include "common/bootinfo.h"
 
 static int checks;
@@ -1460,6 +1461,75 @@ static void test_disk_install_core(void)
     CHECK(gpt_build(sectors, specs, 2, mbr, pri, bak, ents) == -1);
 }
 
+static size_t put_node(uint8_t *p, uint8_t type, uint8_t sub, const uint8_t *body, size_t body_len)
+{
+    size_t n = 4 + body_len;
+
+    p[0] = type;
+    p[1] = sub;
+    p[2] = (uint8_t)n;
+    p[3] = (uint8_t)(n >> 8);
+    memcpy(p + 4, body, body_len);
+    return n;
+}
+
+static void test_devpath_core(void)
+{
+    uint8_t path[128];
+    size_t len = 0;
+    struct bootdev bd;
+    static const uint8_t acpi[8] = { 0x41, 0xD0, 0x0A, 0x03, 0, 0, 0, 0 };
+    static const uint8_t pci_1f_2[2] = { 0x02, 0x1F };        /* function 2, device 0x1F */
+    static const uint8_t pci_4_0[2] = { 0x00, 0x04 };
+    static const uint8_t sata_p0[8] = { 0x00, 0x00, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00 };
+    static const uint8_t sata_p3[8] = { 0x03, 0x00, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00 };
+    static const uint8_t usb[6] = { 0x00, 0x00, 0x05, 0x00, 0x00, 0x00 };
+    static const uint8_t end_node[1] = { 0 };
+
+    /* PciRoot / Pci(0x1F,2) / Sata(port 0) / end: the boot disk is SATA port 0 at dev 0x1F fn 2. */
+    len = 0;
+    len += put_node(path + len, 2, 1, acpi, 8);
+    len += put_node(path + len, 1, 1, pci_1f_2, 2);
+    len += put_node(path + len, 3, 18, sata_p0 + 0, 6);
+    len += put_node(path + len, 0x7F, 0xFF, end_node, 0);
+    CHECK(devpath_boot_device(path, len, &bd) == 0);
+    CHECK(bd.kind == BRIGHT_BOOTDEV_SATA && bd.pci_dev == 0x1F && bd.pci_fn == 2 && bd.sata_port == 0);
+
+    /* Same controller, port 3. */
+    len = 0;
+    len += put_node(path + len, 2, 1, acpi, 8);
+    len += put_node(path + len, 1, 1, pci_1f_2, 2);
+    len += put_node(path + len, 3, 18, sata_p3, 6);
+    len += put_node(path + len, 0x7F, 0xFF, end_node, 0);
+    CHECK(devpath_boot_device(path, len, &bd) == 0);
+    CHECK(bd.kind == BRIGHT_BOOTDEV_SATA && bd.sata_port == 3);
+
+    /* A path through USB is readable and not SATA: nothing SATA can be the boot disk. */
+    len = 0;
+    len += put_node(path + len, 2, 1, acpi, 8);
+    len += put_node(path + len, 1, 1, pci_4_0, 2);
+    len += put_node(path + len, 3, 5, usb, 2);
+    len += put_node(path + len, 0x7F, 0xFF, end_node, 0);
+    CHECK(devpath_boot_device(path, len, &bd) == 0 && bd.kind == BRIGHT_BOOTDEV_OTHER);
+
+    /* SATA with no PCI node before it cannot be placed: unknown. */
+    len = 0;
+    len += put_node(path + len, 2, 1, acpi, 8);
+    len += put_node(path + len, 3, 18, sata_p0, 6);
+    len += put_node(path + len, 0x7F, 0xFF, end_node, 0);
+    CHECK(devpath_boot_device(path, len, &bd) == -1 && bd.kind == BRIGHT_BOOTDEV_UNKNOWN);
+
+    /* A node that runs past the buffer, or no end node, is malformed. */
+    len = 0;
+    len += put_node(path + len, 1, 1, pci_1f_2, 2);
+    len += put_node(path + len, 3, 18, sata_p0, 6);
+    CHECK(devpath_boot_device(path, len, &bd) == -1 && bd.kind == BRIGHT_BOOTDEV_UNKNOWN);
+    path[len - 2] = 0x40;
+    CHECK(devpath_boot_device(path, len, &bd) == -1);
+    CHECK(devpath_boot_device(path, 3, &bd) == -1);
+    CHECK(devpath_boot_device(NULL, 0, &bd) == -1 && bd.kind == BRIGHT_BOOTDEV_UNKNOWN);
+}
+
 static void test_ps2_and_shell_core(void)
 {
     struct ps2_state st;
@@ -1555,6 +1625,7 @@ int main(void)
     test_ps2_and_shell_core();
     test_gpt_core();
     test_disk_install_core();
+    test_devpath_core();
 
     printf("unit: %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

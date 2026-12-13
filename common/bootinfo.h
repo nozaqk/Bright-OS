@@ -2,8 +2,8 @@
 #define BRIGHT_BOOTINFO_H
 
 /*
- * Bright Boot -> Bright Kernel boot information contract, layout version 3.
- * See docs/interfaces/boot-info-v3.md (layout 2: boot-info-v2.md, layout 1: boot-info-v1.md).
+ * Bright Boot -> Bright Kernel boot information contract, layout version 4.
+ * See docs/interfaces/boot-info-v4.md (layout 3: boot-info-v3.md, layout 2: boot-info-v2.md, layout 1: boot-info-v1.md).
  * Shared by boot/ and kernel/. Offsets are fixed because kernel/entry.S reads stack_top.
  */
 
@@ -12,7 +12,7 @@
 #include "memmap.h"
 
 #define BRIGHT_BOOTINFO_MAGIC        0x4252494748544231ULL /* "BRIGHTB1" */
-#define BRIGHT_BOOTINFO_LAYOUT       3u
+#define BRIGHT_BOOTINFO_LAYOUT       4u
 #define BRIGHT_KERNEL_LOAD_ADDR      0x200000ULL /* 2 MiB physical */
 #define BRIGHT_KERNEL_STACK_SIZE     16384u
 #define BRIGHT_KERNEL_STACK_OFFSET   48
@@ -45,6 +45,10 @@ typedef struct {
     uint32_t fb_height;           /* offset 116: pixels */
     uint32_t fb_pitch;            /* offset 120: bytes per scan line */
     uint32_t fb_format;           /* offset 124: BRIGHT_FB_* */
+    uint32_t boot_device_kind;    /* offset 128: BRIGHT_BOOTDEV_* (devpath_core.h), 0 if unknown */
+    uint32_t boot_pci_dev;        /* offset 132: PCI device of the boot SATA controller */
+    uint32_t boot_pci_fn;         /* offset 136: PCI function of the boot SATA controller */
+    uint32_t boot_sata_port;      /* offset 140: SATA port the loader booted from */
 } BrightBootInfo;
 
 #endif

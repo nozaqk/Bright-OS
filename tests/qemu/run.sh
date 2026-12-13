@@ -1,5 +1,5 @@
 #!/bin/sh
-# Bright OS 0.0.21 QEMU boot test.
+# Bright OS 0.0.22 QEMU boot test.
 #
 # Builds the image, places BOOTX64.EFI and KERNEL.BIN on a FAT ESP, boots it under
 # OVMF in QEMU, waits for the kernel's milestone marker on the serial port, then
@@ -17,7 +17,7 @@ TIMEOUT="${QEMU_TIMEOUT:-120}"
 QEMU_MEM="${QEMU_MEM:-256M}"
 ESP="$BUILD/esp.img"
 LOG="$BUILD/qemu-serial.log"
-DONE_MARKER="controlled halt: milestone 0.0.21 complete"
+DONE_MARKER="controlled halt: milestone 0.0.22 complete"
 DISK="$BUILD/disk.img"
 
 for tool in qemu-system-x86_64 mformat mmd mcopy dd make grep python3; do
@@ -33,12 +33,16 @@ fi
 
 make -C "$ROOT" --no-print-directory all
 
-rm -f "$ESP" "$LOG" "$DISK"
+rm -f "$ESP" "$LOG" "$DISK" "$BUILD/boot.img" "$BUILD/fat.img"
 dd if=/dev/zero of="$ESP" bs=1M count=64 status=none
 mformat -i "$ESP" -F -v BRIGHTOS ::
 mmd -i "$ESP" ::/EFI ::/EFI/BOOT ::/BRIGHT
 mcopy -i "$ESP" "$BUILD/BOOTX64.EFI" ::/EFI/BOOT/BOOTX64.EFI
 mcopy -i "$ESP" "$BUILD/KERNEL.BIN" ::/BRIGHT/KERNEL.BIN
+# The boot medium is a GPT disk with the FAT image as its EFI System partition (ADR 0022).
+BOOTDISK="$BUILD/boot.img"
+python3 -I "$ROOT/tests/qemu/make_bootdisk.py" "$ESP" "$BOOTDISK"
+BOOT_SUM_BEFORE=$(sha256sum "$BOOTDISK" | cut -d' ' -f1)
 cp "$OVMF_VARS_SRC" "$BUILD/OVMF_VARS.fd"
 # 4 MiB raw disk (8192 sectors) for virtio-blk; created zeroed, so the first boot formats it.
 dd if=/dev/zero of="$DISK" bs=512 count=8192 status=none
@@ -48,6 +52,10 @@ python3 -I "$ROOT/tests/qemu/make_sata.py" "$SATA"
 # Second SATA disk: 2 MiB, zeroed, no partition table. The installer must not touch it (ADR 0021).
 SATA2="$BUILD/data.img"
 dd if=/dev/zero of="$SATA2" bs=512 count=4096 status=none
+# Third SATA disk: a small FAT volume with no partition table (ADR 0021's FAT rule).
+FAT="$BUILD/fat.img"
+dd if=/dev/zero of="$FAT" bs=512 count=4096 status=none
+mformat -i "$FAT" -v BRIGHTFAT ::
 
 rm -f "$BUILD/qemu-monitor.sock"
 qemu-system-x86_64 \
@@ -60,11 +68,13 @@ qemu-system-x86_64 \
     -device ide-hd,drive=sata0,bus=ahci0.0 \
     -drive file="$SATA2",if=none,id=sata1,format=raw \
     -device ide-hd,drive=sata1,bus=ahci0.1 \
+    -drive file="$FAT",if=none,id=sata2,format=raw \
+    -device ide-hd,drive=sata2,bus=ahci0.2 \
     -netdev user,id=net0 \
     -device virtio-net-pci,netdev=net0,vectors=0,disable-modern=on \
     -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
     -drive if=pflash,format=raw,file="$BUILD/OVMF_VARS.fd" \
-    -drive format=raw,file="$ESP" \
+    -drive format=raw,file="$BOOTDISK" \
     -monitor unix:"$BUILD/qemu-monitor.sock",server,nowait \
     -serial file:"$LOG" >/dev/null 2>&1 &
 QPID=$!
@@ -88,6 +98,12 @@ wait "$KPID" 2>/dev/null || true
 fail=0
 # The installer must have left a valid layout on the disk, checked independently of the kernel.
 if ! python3 -I "$ROOT/tests/qemu/check_sata.py" "$SATA" "$SATA2"; then
+    fail=1
+fi
+if [ "$(sha256sum "$BOOTDISK" | cut -d' ' -f1)" = "$BOOT_SUM_BEFORE" ]; then
+    echo "PASS: boot disk unchanged by the installer"
+else
+    echo "FAIL: boot disk unchanged by the installer"
     fail=1
 fi
 check() {
@@ -114,10 +130,10 @@ for f in "$BUILD/BOOTX64.EFI" "$BUILD/KERNEL.BIN"; do
 done
 
 echo "--- boot log ($LOG, QEMU memory $QEMU_MEM)"
-check "Bright Boot 0.0.21: starting"
+check "Bright Boot 0.0.22: starting"
 check "Bright Boot: kernel loaded at 0x200000"
-check "Bright OS 0.0.21 kernel"
-check "boot info: OK (layout 3, loader 0.0.21)"
+check "Bright OS 0.0.22 kernel"
+check "boot info: OK (layout 4, loader 0.0.22)"
 check "kernel image: loaded at 0x0000000000200000"
 check_re "cpu vendor: [A-Za-z]{12}"
 check_re "cpu brand: [^ ].*"
@@ -203,14 +219,14 @@ check "security: install denied (deny-permission): hello"
 check "audit: reader install deny-permission hello"
 check "audit: installer install allow hello"
 check "audit: installer remove allow hello"
-check "installer: fresh volume, installed 0.0.21"
+check "installer: fresh volume, installed 0.0.22"
 check "first boot: setup complete"
-check "update: staged 0.0.22 (payload hello.bpk matches its catalogue digest, simulated release)"
-check "update: trial boot 0.0.22"
+check "update: staged 0.0.23 (payload hello.bpk matches its catalogue digest, simulated release)"
+check "update: trial boot 0.0.23"
 check "update: attempt 1 of 3"
 check "update: attempt 3 of 3"
-check "recovery: staged 0.0.22 failed its trial boots, rolled back to 0.0.21"
-check "update: rollback restored 0.0.21 PASS"
+check "recovery: staged 0.0.23 failed its trial boots, rolled back to 0.0.22"
+check "update: rollback restored 0.0.22 PASS"
 check "shell: ready"
 check "shell> echo shell-ok"
 check_re "^shell-ok.?$"
@@ -232,10 +248,15 @@ check "sata: write to LBA 0 refused (outside BRIGHT-TEST)"
 check "sata: write test PASS at lba 2049"
 check "disk 0: QEMU HARDDISK, 8192 sectors"
 check "disk 1: QEMU HARDDISK, 4096 sectors"
+check "disk 2: QEMU HARDDISK, 4096 sectors"
 check "  1 BRIGHT-TEST 2048..4095"
 check "  no valid partition table"
 check "  holds a FAT volume: not erasable by this installer"
 check "install: disk 2 holds a FAT volume and cannot be erased by this installer"
+check "disk 3: QEMU HARDDISK, 133154 sectors, boot disk"
+check "  1 BOOT-ESP 2048..133119"
+check "boot device: sata, pci 31.2 port 0"
+check "install: disk 3 is the boot disk and cannot be erased"
 check "install: choose a disk with: install N (see disks)"
 check "install: disk 1 QEMU HARDDISK, 4096 sectors. Erasing it removes:"
 check "install: to erase it, type: install erase disk 1 QEMU HARDDISK 4096"
@@ -253,7 +274,7 @@ if [ -f "$LOG" ] && grep -qF "KERNEL PANIC" "$LOG"; then
 fi
 
 if [ "$fail" -eq 0 ]; then
-    echo "RESULT: PASS (QEMU+OVMF boot, milestone 0.0.21, memory $QEMU_MEM)"
+    echo "RESULT: PASS (QEMU+OVMF boot, milestone 0.0.22, memory $QEMU_MEM)"
 else
     echo "RESULT: FAIL — see $LOG"
 fi

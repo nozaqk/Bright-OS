@@ -1,5 +1,5 @@
 /*
- * Bright Boot 0.0.21 — UEFI application.
+ * Bright Boot 0.0.22 — UEFI application.
  *
  * Responsibilities (see docs/interfaces/boot-info-v3.md):
  *   1. Locate \BRIGHT\KERNEL.BIN on the EFI System Partition.
@@ -21,6 +21,7 @@
 #include <efilib.h>
 
 #include "../common/bootinfo.h"
+#include "../common/devpath_core.h"
 #include "../common/memmap.h"
 #include "../common/serial.h"
 #include "../common/version.h"
@@ -232,6 +233,39 @@ static EFI_STATUS summarize_and_exit(EFI_HANDLE image, MapBuffers *b, BrightBoot
  * Reads the GOP framebuffer description. Only 32-bit pixel formats are reported;
  * anything else (bit masks, BLT-only) leaves the framebuffer fields zero.
  */
+/*
+ * Records the SATA port the image was loaded from (ADR 0022), read from the device path of the
+ * image's device handle. Anything the firmware does not describe leaves the kind UNKNOWN.
+ */
+static void query_boot_device(EFI_HANDLE image, BrightBootInfo *info)
+{
+    EFI_LOADED_IMAGE *li = NULL;
+    EFI_DEVICE_PATH *dp = NULL;
+    EFI_DEVICE_PATH *node;
+    struct bootdev bd;
+    UINTN len = 0;
+    EFI_STATUS st;
+
+    info->boot_device_kind = BRIGHT_BOOTDEV_UNKNOWN;
+    st = uefi_call_wrapper(BS->HandleProtocol, 3, image, &LoadedImageProtocol, (void **)&li);
+    if (EFI_ERROR(st) || li == NULL) return;
+    st = uefi_call_wrapper(BS->HandleProtocol, 3, li->DeviceHandle, &DevicePathProtocol, (void **)&dp);
+    if (EFI_ERROR(st) || dp == NULL) return;
+
+    node = dp;
+    while (!IsDevicePathEnd(node)) {
+        len += DevicePathNodeLength(node);
+        node = NextDevicePathNode(node);
+    }
+    len += DevicePathNodeLength(node);   /* the end node itself */
+
+    if (devpath_boot_device((const uint8_t *)dp, (size_t)len, &bd) != 0) return;
+    info->boot_device_kind = bd.kind;
+    info->boot_pci_dev = bd.pci_dev;
+    info->boot_pci_fn = bd.pci_fn;
+    info->boot_sata_port = bd.sata_port;
+}
+
 static void query_framebuffer(BrightBootInfo *info)
 {
     EFI_GUID gop_guid = EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID;
@@ -281,7 +315,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab)
 
     Print(L"Bright Boot %d.%d.%d\r\n", BRIGHT_OS_VERSION_MAJOR,
           BRIGHT_OS_VERSION_MINOR, BRIGHT_OS_VERSION_PATCH);
-    bright_serial_puts("Bright Boot 0.0.21: starting\n");
+    bright_serial_puts("Bright Boot 0.0.22: starting\n");
 
     st = load_kernel(image, &kernel_size);
     if (EFI_ERROR(st)) {
@@ -322,6 +356,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab)
     info->kernel_size = kernel_size;
     info->stack_top = (uint64_t)stack_base + BRIGHT_KERNEL_STACK_SIZE;
     query_framebuffer(info);
+    query_boot_device(image, info);
 
     bright_serial_puts("Bright Boot: exiting boot services\n");
     st = summarize_and_exit(image, &buffers, info);
