@@ -9,6 +9,7 @@
 #include "font.h"
 #include "apps_core.h"
 #include "../common/bootinfo.h"
+#include "../common/version.h"
 #include "security.h"
 
 #define DESK_MIN_WIDTH   640u
@@ -194,7 +195,7 @@ int desktop_session(const struct gfx_surface *s, const struct app_facts *facts,
     bar.w = w;
     bar.h = DESK_TASKBAR_H;
     gfx_fill_rect(s, bar, c_bar);
-    text_draw(s, bar, 8, h - DESK_TASKBAR_H + 8, "Bright OS 0.0.13", c_white, c_bar);
+    text_draw(s, bar, 8, h - DESK_TASKBAR_H + 8, "Bright OS " BRIGHT_OS_VERSION_STRING, c_white, c_bar);
 
     /* Application content. Terminal first: it may change the settings the view shows. */
     if (sec_allowed(policy, "files", SEC_OP_FS_READ)) {
